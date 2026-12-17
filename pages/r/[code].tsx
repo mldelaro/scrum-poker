@@ -318,8 +318,6 @@ export default function Room() {
         </div>
       )}
 
-      <p className="status tip" role="status" aria-live="polite">{tip}</p>
-
       {isDealer && state && (
         <div className="row" style={{ justifyContent: "center" }}>
           {state.phase === "voting" ? <button disabled={voted === 0} onClick={() => sock.current?.send({ type: "reveal" })}>Reveal</button>
@@ -332,6 +330,8 @@ export default function Room() {
           {REACTIONS.map((e) => <button key={e} className="alt react" aria-label={`React ${e}`} onClick={() => sock.current?.send({ type: "react", emoji: e })}>{e}</button>)}
         </div>
       )}
+
+      <p className="status tip" role="status" aria-live="polite">{tip}</p>
 
       {state && state.spectators.length > 0 && (
         <section className="panel" aria-labelledby="watching">
