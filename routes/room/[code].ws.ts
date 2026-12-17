@@ -182,9 +182,12 @@ export default defineRoom({
       if (h) await hub.broadcast(h, [me.id]);
       return;
     }
+    // A pick/clear ends hover at the source (the picked card unmounts, so no pointerleave ever arrives): others drop the marker now.
+    const ends = msg.type === "vote" || msg.type === "clear" ? (msg.type === "vote" ? [me.id] : room.players.map((p) => p.id)).flatMap((id) => hover(room, id, null) ?? []) : [];
     const ok = msg.type === "clear" ? clear(room, me.id) : msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : deal(room, me.id);
     if (ok) {
       await save();
+      await Promise.all(ends.map((h) => hub.broadcast(h, h.playerId === me.id ? [me.id] : [])));
       if (msg.type !== "vote") void report(ctx.params.code!, room);
       await sendAll();
     }

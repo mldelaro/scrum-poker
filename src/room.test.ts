@@ -38,6 +38,12 @@ const hv = hover(r, "b", "21")!;
 assert.ok(hv.on && !/21/.test(JSON.stringify(hv)), "hover works after voting");
 assert.equal(hover(r, "b", null)!.on, false);
 
+// picking ends hover (the route calls hover(null) before vote): off now, and a later hover is on with a higher seq
+const on1 = hover(r, "b", "21")!, off = hover(r, "b", null)!;
+assert.ok(vote(r, "b", "5") && !off.on && off.seq > on1.seq, "pick ends hover with an off");
+const on2 = hover(r, "b", "13")!;
+assert.ok(on2.on && on2.seq > off.seq && hover(r, "b", null), "hover after pick is on with a higher seq");
+
 // hover: others only learn that it moved; no card value or index anywhere in the message or the state
 const h1 = hover(r, "b", "13")!;
 assert.deepEqual(Object.keys(h1).sort(), ["on", "playerId", "seq", "type"]);

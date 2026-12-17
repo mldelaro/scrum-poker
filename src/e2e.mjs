@@ -60,6 +60,16 @@ assert.equal(seqOf(), s1 + 1, "re-vote bumps voteSeq");
 b.send({ type: "vote", card: "13" }); await sleep(300);
 assert.equal(seqOf(), s1 + 2);
 assert.ok(a.last().players.every((p) => p.vote === null), "still face-down");
+{ // pick clears the hover marker for others at once; hovering another card shows it again
+  const hs = () => a.log.filter((m) => m.type === "hover");
+  b.send({ type: "hover", card: "3" }); await sleep(300);
+  assert.ok(hs().at(-1).on === true, "A sees B hover");
+  const n = hs().length;
+  b.send({ type: "vote", card: "13" }); await sleep(300);
+  assert.ok(hs().length === n + 1 && hs().at(-1).on === false && hs().at(-1).seq > hs()[n - 1].seq, "vote sends hover off to A");
+  b.send({ type: "hover", card: "5" }); await sleep(300);
+  assert.ok(hs().length === n + 2 && hs().at(-1).on === true && hs().at(-1).seq > hs()[n].seq, "hover after vote is on again");
+}
 
 b.send({ type: "reveal" }); await sleep(300);
 assert.ok(!a.last().revealed, "non-dealer cannot reveal");

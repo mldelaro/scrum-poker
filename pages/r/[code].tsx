@@ -147,6 +147,7 @@ export default function Room() {
   const pick = (card: Card, src?: Element) => {
     const el = src ?? document.querySelector(`[data-card="${card}"]`);
     if (el) { const r = el.getBoundingClientRect(); snap.current.set("c" + card, { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, el, t: Date.now() }); }
+    clearTimeout(hoverTimer.current); lastHover.current = 0; // the server ends our hover on vote; a pending "off"/"on" must not fire after it
     setMine(card); sock.current?.send({ type: "vote", card });
   };
   // Drop target: before reveal, your own seat (plays the dragged card); after reveal, any row (plays that row's value).
