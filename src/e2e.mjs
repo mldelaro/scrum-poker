@@ -95,22 +95,6 @@ assert.ok(b.log.some((m) => m.type === "react" && m.playerId === sp.last().you),
 for (let i = 0; i < 6; i++) sp.send({ type: "react", emoji: "🔥" }); await sleep(300);
 assert.ok(a.log.filter((m) => m.type === "react" && m.playerId === sp.last().you).length <= 5, "spectator react is rate limited");
 
-// rename: live for everyone, cleaned, rate limited (1 per 2s), spectator can go anonymous and back
-b.send({ type: "rename", name: "  Bob\u0007 " }); await sleep(300);
-assert.equal(a.last().players.find((p) => p.id === bid).name, "Bob", "rename seen live");
-assert.equal(sp.last().players.find((p) => p.id === bid).name, "Bob", "spectator sees it too");
-b.send({ type: "rename", name: "Robert" }); await sleep(300);
-assert.equal(a.last().players.find((p) => p.id === bid).name, "Bob", "second rename inside 2s ignored");
-assert.ok(b.log.some((m) => m.type === "error" && m.code === "slow"), "slow error");
-await sleep(1800);
-b.send({ type: "rename", name: "   " }); await sleep(300);
-assert.equal(a.last().players.find((p) => p.id === bid).name, "Bob", "blank player name rejected");
-sp.send({ type: "rename", name: "" }); await sleep(300);
-assert.equal(a.last().spectators.find((x) => x.id === sp.last().you).name, null, "spectator anonymous");
-await sleep(1800);
-sp.send({ type: "rename", name: "Spec2" }); await sleep(300);
-assert.equal(a.last().spectators.find((x) => x.id === sp.last().you).name, "Spec2", "spectator named again");
-
 
 // react: broadcast to everyone (spectator too), fixed set only (invalid emoji: unit test; the schema closes such a socket)
 const rx = (c) => c.log.filter((m) => m.type === "react");

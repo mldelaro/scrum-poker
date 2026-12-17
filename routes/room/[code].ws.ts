@@ -3,7 +3,7 @@ import { env } from "void/env";
 import { defineRoom } from "void/ws";
 import { same } from "../../src/same";
 import { Registry } from "../../durable-objects/registry";
-import { clear, cleanName, deal, DECK, fix, hover, join, leave, MAX_PLAYERS, MAX_SPECTATORS, newRoom, react, REACTIONS, rename, reveal, unwatch, view, vote, watch, type Room } from "../../src/room";
+import { clear, cleanName, deal, DECK, fix, hover, join, leave, MAX_PLAYERS, MAX_SPECTATORS, newRoom, react, REACTIONS, reveal, unwatch, view, vote, watch, type Room } from "../../src/room";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
@@ -14,7 +14,6 @@ const Client = z.discriminatedUnion("type", [
   z.object({ type: z.literal("deal") }),
   z.object({ type: z.literal("leave") }),
   z.object({ type: z.literal("watch"), name: z.string().max(100).optional() }), // spectator: sees the room, takes no part; no name = anonymous
-  z.object({ type: z.literal("rename"), name: z.string().max(100) }),
   z.object({ type: z.literal("clear") }),
   z.object({ type: z.literal("react"), emoji: z.enum(REACTIONS) }),
 ]);
@@ -25,7 +24,7 @@ const Server = z.union([
   z.object({ type: z.literal("react"), playerId: z.string(), emoji: z.enum(REACTIONS), seq: z.number() }),
   z.object({ type: z.literal("closed"), reason: z.literal("pitboss") }),
   z.object({ type: z.literal("note"), kind: z.enum(["join", "leave", "dealer"]), name: z.string() }),
-  z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom", "slow"]) }),
+  z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom"]) }),
 ]);
 
 // Room state lives in this Durable Object (cached here, mirrored in its storage so it
@@ -132,14 +131,6 @@ export default defineRoom({
     const spectator = room.spectators?.some((s) => s.id === me.id);
     if (!player && !spectator) return me.send({ type: "error", code: "rejoin" });
 
-    if (msg.type === "rename") {
-      const r = rename(room, me.id, msg.name);
-      if (r === "ok") {
-        await save();
-        return void (await sendAll());
-      }
-      return me.send({ type: "error", code: r === "slow" ? "slow" : "name" });
-    }
     if (msg.type === "react") { // players and spectators
       const r = react(room, me.id, msg.emoji);
       if (r) await hub.broadcast(r);

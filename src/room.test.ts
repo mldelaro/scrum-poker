@@ -1,6 +1,6 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { clear, cleanName, deal, DECK, groupRows, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, rename, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
+import { clear, cleanName, deal, DECK, groupRows, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -118,23 +118,6 @@ assert.equal(w.spectators!.length, MAX_SPECTATORS, "spectator cap");
 const old = { ...newRoom(), spectators: ["x"] as never };
 fix(old);
 assert.deepEqual(old.spectators, [{ id: "x", name: null }], "old stored spectators (bare ids) are upgraded");
-
-// rename: cleaned like join, rejected if empty (player), 1 per 2s, spectator blank = anonymous
-const n = newRoom();
-join(n, "a", "Ann"); watch(n, "s", "Sam");
-assert.equal(rename(n, "a", "  Bea\u200b  ", t0), "ok");
-assert.equal(n.players[0].name, "Bea");
-assert.equal(rename(n, "a", "Cy", t0 + 1999), "slow");
-assert.equal(n.players[0].name, "Bea", "rate-limited rename changes nothing");
-assert.equal(rename(n, "a", "   ", t0 + 5000), "name");
-assert.equal(n.players[0].name, "Bea", "empty name rejected for a player");
-assert.equal(rename(n, "a", "x".repeat(40), t0 + 5000), "ok");
-assert.equal(n.players[0].name.length, 24);
-assert.equal(rename(n, "s", "", t0), "ok");
-assert.equal(n.spectators![0].name, null, "spectator can go anonymous");
-assert.equal(rename(n, "s", "Sue", t0 + 2000), "ok");
-assert.equal(view(n, "a").spectators[0].name, "Sue");
-assert.equal(rename(n, "ghost", "x", t0), "none");
 
 // delete (pit boss) wipes a room: the route resets state to nothing; here the pure part is that a fresh room object is empty
 assert.deepEqual(newRoom().players, []);

@@ -7,10 +7,10 @@ const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), (n) 
 
 export default function Home() {
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState({ play: "", watch: "" });
   const [anon, setAnon] = useState(false);
   const [closed, setClosed] = useState(false);
-  const [err, setErr] = useState<{ name?: string; code?: string }>({});
+  const [err, setErr] = useState<{ name?: string; play?: string; watch?: string }>({});
   useEffect(() => {
     setName(loadName());
     setClosed(new URLSearchParams(location.search).get("closed") === "pitboss");
@@ -20,12 +20,12 @@ export default function Home() {
   const go = (role: "deal" | "play" | "watch") => {
     const e: typeof err = {};
     if (role !== "watch" && !hasName) e.name = "Enter a display name first.";
-    if (role !== "deal" && code.length !== 5) e.code = "Enter the 5-character room code.";
+    if (role !== "deal" && codes[role].length !== 5) e[role] = "Enter the 5-character room code.";
     setErr(e);
-    if (e.name || e.code) return;
+    if (e.name || e.play || e.watch) return;
     if (role === "deal") location.assign(`/r/${newCode()}`);
-    else if (role === "play") location.assign(`/r/${code}`);
-    else location.assign(`/r/${code}?role=spectator${anon || !hasName ? "&anon=1" : ""}`);
+    else if (role === "play") location.assign(`/r/${codes.play}`);
+    else location.assign(`/r/${codes.watch}?role=spectator${anon || !hasName ? "&anon=1" : ""}`);
   };
 
   return (
@@ -33,33 +33,39 @@ export default function Home() {
       <h1>Scrum <span>Poker</span></h1>
       <p>Blind story-point estimates. Nobody sees a card until the dealer reveals. No sign-in, nothing stored.</p>
       {closed && <p role="alert" className="panel">This room was closed by the Pit Boss.</p>}
-      <form className="panel" onSubmit={(e) => e.preventDefault()} aria-label="Choose a name and a role">
+      <div className="panel" role="group" aria-label="Choose a name and a role">
         <DisplayName value={name} onChange={(v) => { setName(v); setErr((x) => ({ ...x, name: undefined })); }} error={err.name} />
-        <div className="field">
-          <label htmlFor="code">Room code</label>
-          <input id="code" value={code} maxLength={5} size={7} className="codein" autoComplete="off" aria-invalid={!!err.code} aria-describedby="code-m"
-            onChange={(e) => { setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "")); setErr((x) => ({ ...x, code: undefined })); }} />
-          <small id="code-m" role={err.code ? "alert" : undefined} className={err.code ? "err" : ""}>{err.code || "Needed to Play or Watch. Dealing makes a new one."}</small>
-        </div>
         <div className="roles">
-          <section className="role-card" aria-labelledby="r-deal">
+          <form className="role-card" aria-labelledby="r-deal" onSubmit={(e) => { e.preventDefault(); go("deal"); }}>
             <h2 id="r-deal">★ Deal</h2>
             <p>Start a new room. You run the rounds: deal, reveal, clear.</p>
-            <button type="button" onClick={() => go("deal")}>Deal a new room</button>
-          </section>
-          <section className="role-card" aria-labelledby="r-play">
+            <button type="submit">Deal a new room</button>
+          </form>
+          <form className="role-card" aria-labelledby="r-play" onSubmit={(e) => { e.preventDefault(); go("play"); }}>
             <h2 id="r-play">♠ Play</h2>
             <p>Join a room with its code and pick cards.</p>
-            <button type="submit" className="alt" onClick={() => go("play")}>Join as player</button>
-          </section>
-          <section className="role-card" aria-labelledby="r-watch">
+            <div className="field">
+              <label htmlFor="code-play">Room code</label>
+              <input id="code-play" value={codes.play} maxLength={5} size={7} className="codein" autoComplete="off" aria-invalid={!!err.play} aria-describedby="code-play-m"
+                onChange={(e) => { setCodes((c) => ({ ...c, play: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })); setErr((x) => ({ ...x, play: undefined })); }} />
+              <small id="code-play-m" role={err.play ? "alert" : undefined} className={err.play ? "err" : ""}>{err.play || "5 characters, from the dealer."}</small>
+            </div>
+            <button type="submit" className="alt">Join as player</button>
+          </form>
+          <form className="role-card" aria-labelledby="r-watch" onSubmit={(e) => { e.preventDefault(); go("watch"); }}>
             <h2 id="r-watch">👁 Watch</h2>
             <p>See the table and react. No cards.</p>
+            <div className="field">
+              <label htmlFor="code-watch">Room code</label>
+              <input id="code-watch" value={codes.watch} maxLength={5} size={7} className="codein" autoComplete="off" aria-invalid={!!err.watch} aria-describedby="code-watch-m"
+                onChange={(e) => { setCodes((c) => ({ ...c, watch: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })); setErr((x) => ({ ...x, watch: undefined })); }} />
+              <small id="code-watch-m" role={err.watch ? "alert" : undefined} className={err.watch ? "err" : ""}>{err.watch || "5 characters, from the dealer."}</small>
+            </div>
             <label className="check"><input type="checkbox" checked={anon} onChange={(e) => setAnon(e.target.checked)} /> Watch anonymously</label>
-            <button type="button" className="alt" onClick={() => go("watch")}>Join as spectator</button>
-          </section>
+            <button type="submit" className="alt">Join as spectator</button>
+          </form>
         </div>
-      </form>
+      </div>
     </main>
   );
 }

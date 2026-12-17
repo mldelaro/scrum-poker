@@ -7,10 +7,10 @@ export type Reaction = (typeof REACTIONS)[number];
 export const MAX_PLAYERS = 20;
 export const MAX_SPECTATORS = 30;
 
-export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number }; nt?: number };
+export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number } };
 export type Phase = "waiting" | "voting" | "revealed";
-/** name null = anonymous. nt/rt/rseq: rename and react limiters, same as Player. */
-export type Spectator = { id: string; name: string | null; rseq?: number; rt?: { n: number; at: number }; nt?: number };
+/** name null = anonymous. rt/rseq: react limiter, same as Player. */
+export type Spectator = { id: string; name: string | null; rseq?: number; rt?: { n: number; at: number } };
 export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; spectators?: Spectator[] };
 
 export const newRoom = (): Room => ({ players: [], dealer: null, phase: "waiting", round: 1 });
@@ -57,20 +57,6 @@ export function unwatch(room: Room, id: string): boolean {
   if (i < 0) return false;
   room.spectators!.splice(i, 1);
   return true;
-}
-
-export const RENAME_GAP = 2000;
-export type Rename = "ok" | "name" | "slow" | "none";
-/** Players and spectators may rename (1 per 2s). A player needs a valid name; a spectator with an empty name becomes anonymous. */
-export function rename(room: Room, id: string, raw: string, now = Date.now()): Rename {
-  const who = room.players.find((p) => p.id === id) ?? room.spectators?.find((s) => s.id === id);
-  if (!who) return "none";
-  const name = cleanName(raw);
-  if (!name && "vote" in who) return "name";
-  if (who.nt && now - who.nt < RENAME_GAP) return "slow";
-  who.nt = now;
-  who.name = name;
-  return "ok";
 }
 
 /** Players, dealer and spectators, any phase. Fixed emoji set, 1/s refill with burst 3. Returns the broadcast message or null. */

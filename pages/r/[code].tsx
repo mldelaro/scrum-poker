@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { connect } from "void/ws";
 import { DECK, groupRows, HIDDEN, inferno, REACTIONS, type Card } from "../../src/room";
-import { click, isMuted, setMuted, unlock } from "../../src/audio";
 import { DisplayName, loadName } from "../../src/DisplayName";
 import "../../src/style.css";
 
@@ -11,7 +10,7 @@ type Socket = ReturnType<typeof connect<"/room/:code">>;
 
 const label = (c: Card) => (c === "coffee" ? "☕" : c);
 const NOTES = { join: "joined", leave: "left", dealer: "is now the dealer" };
-const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code.", slow: "One rename every 2 seconds. Try again." };
+const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code." };
 const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 34/55/110 fan out from "?"
 
 export default function Room() {
@@ -27,8 +26,6 @@ export default function Room() {
   const [spec, setSpec] = useState(false); // spectator: watches only
   const [reacts, setReacts] = useState<Record<string, { emoji: string; seq: number }>>({});
   const [blaze, setBlaze] = useState({ k: 0, on: false });
-  const [muted, setMute] = useState(false);
-  const seqs = useRef(new Map<string, number>());
   const sock = useRef<Socket | null>(null);
   const lastHover = useRef(0);
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -37,8 +34,6 @@ export default function Room() {
   const dropped = useRef(false);
   const round = useRef(0);
   const left = useRef(false);
-  const [anon, setAnon] = useState(false); // spectator shown as Anonymous
-  const [mineName, setMineName] = useState(""); // the Display Name field in the room (the server's copy is in state)
   const cur = useRef({ name: "", anon: false }); // what a (re)join announces
   const rects = useRef(new Map<string, { x: number; y: number }>());
 
@@ -64,14 +59,9 @@ export default function Room() {
   useEffect(() => {
     setCode(location.pathname.split("/").pop()!.toUpperCase());
     setSpec(new URLSearchParams(location.search).get("role") === "spectator");
-    setMute(isMuted());
-    addEventListener("pointerdown", unlock);
-    addEventListener("keydown", unlock);
     const n = loadName();
     const a = new URLSearchParams(location.search).get("anon") === "1" || !n;
     setName(n);
-    setMineName(n);
-    setAnon(a);
     cur.current = { name: n, anon: a };
   }, []);
 
@@ -92,12 +82,6 @@ export default function Room() {
     s.on("message", (m) => {
       if (m.type === "state") {
         const st = m as unknown as State;
-        // Others' picks: a quiet cue whenever a voteSeq goes up (not on the first state; a clear leaves voted false).
-        for (const p of st.players) {
-          const prev = seqs.current.get(p.id);
-          if (prev !== undefined && p.voteSeq > prev && p.voted && p.id !== st.you) click(0.33);
-          seqs.current.set(p.id, p.voteSeq);
-        }
         setState(st);
         if (st.revealed || st.round !== round.current) setCues({});
         round.current = st.round;
@@ -136,7 +120,7 @@ export default function Room() {
     const wait = card ? Math.max(0, 100 - (Date.now() - lastHover.current)) : 60;
     hoverTimer.current = setTimeout(() => { lastHover.current = Date.now(); sock.current?.send({ type: "hover", card }); }, wait);
   };
-  const pick = (card: Card) => { click(); setMine(card); sock.current?.send({ type: "vote", card }); };
+  const pick = (card: Card) => { setMine(card); sock.current?.send({ type: "vote", card }); };
   // Drop target: before reveal, your own seat (plays the dragged card); after reveal, any row (plays that row's value).
   const dropCard = (x: number, y: number, card: Card): Card | null => {
     if (state?.revealed) return (document.elementsFromPoint(x, y).find((e) => (e as HTMLElement).dataset.row) as HTMLElement | undefined)?.dataset.row as Card ?? null;
@@ -173,13 +157,6 @@ export default function Room() {
     setState(null);
     setTimeout(() => location.assign("/"), 250);
   };
-  // Display Name edits from the room panel. Players need a name; spectators send "" to go anonymous.
-  const rename = (v: string, a = anon) => {
-    cur.current = { name: v || cur.current.name, anon: a };
-    if (!spec && !v) return setError(ERRORS.name);
-    if (spec && !a && !v) return setError("Enter a name, or tick Anonymous.");
-    sock.current?.send({ type: "rename", name: spec && a ? "" : v });
-  };
   const copy = () => navigator.clipboard?.writeText(location.href.split("?")[0]).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
 
   if (name === null) return null;
@@ -187,7 +164,7 @@ export default function Room() {
     return (
       <main>
         <h1>Room <span>{code}</span></h1>
-        <form className="panel row" onSubmit={(e) => { e.preventDefault(); const n = draft.trim().slice(0, 24); if (n) { localStorage.setItem("poker-name", n); cur.current = { name: n, anon: false }; setMineName(n); setName(n); } }}>
+        <form className="panel row" onSubmit={(e) => { e.preventDefault(); const n = draft.trim().slice(0, 24); if (n) { localStorage.setItem("poker-name", n); cur.current = { name: n, anon: false }; setName(n); } }}>
           <DisplayName value={draft} onChange={setDraft} autoFocus />
           <button>Take a seat</button>
         </form>
@@ -227,12 +204,7 @@ export default function Room() {
         <button className="alt" onClick={copy}>{copied ? "Copied!" : "Copy link"}</button>
         {state && <span>Round {state.round}</span>}
         {state && <span>{state.spectators.length} watching</span>}
-        <button className="alt" aria-pressed={muted} onClick={() => { setMuted(!muted); setMute(!muted); }}>{muted ? "🔇 Sound off" : "🔊 Sound on"}</button>
         <button className="alt" onClick={leave}>Leave</button>
-      </div>
-      <div className="panel row">
-        <DisplayName value={mineName} onChange={setMineName} onCommit={(v) => { if (v && v !== (me?.name ?? state?.spectators.find((x) => x.id === state.you)?.name)) rename(v); }} optional={spec} />
-        {spec && <label className="check"><input type="checkbox" checked={anon} onChange={(e) => { setAnon(e.target.checked); rename(mineName.trim(), e.target.checked); }} /> Watch anonymously</label>}
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
