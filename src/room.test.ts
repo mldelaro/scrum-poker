@@ -18,6 +18,8 @@ const h1 = hover(r, "b", "13")!;
 assert.deepEqual(Object.keys(h1).sort(), ["on", "playerId", "seq", "type"]);
 assert.ok(h1.on && !/13/.test(JSON.stringify(h1)));
 assert.equal(hover(r, "b", "13"), null, "no change, no message");
+const h2 = hover(r, "b", "8")!;
+assert.ok(h2.on && h2.seq === h1.seq + 1, "card-to-card change emits a new seq");
 assert.equal(hover(r, "b", null)!.on, false);
 assert.ok(!JSON.stringify(view(r, "c")).includes('"hover"'), "state has no hover");
 

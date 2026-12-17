@@ -21,6 +21,10 @@ assert.equal(a.last().dealer, a.last().you, "creator is dealer");
 b.send({ type: "hover", card: "8" }); await sleep(300);
 const hv = a.log.filter((m) => m.type === "hover");
 assert.ok(hv.some((m) => m.on === true && m.playerId === b.last().you), "A sees B hover moved");
+const n1 = hv.length;
+b.send({ type: "hover", card: "13" }); await sleep(300);
+const hv2 = a.log.filter((m) => m.type === "hover").slice(n1);
+assert.ok(hv2.length === 1 && hv2[0].on && hv2[0].seq > hv.at(-1).seq, "card-to-card hover emits a new seq");
 b.send({ type: "hover", card: null }); await sleep(300);
 assert.ok(a.log.some((m) => m.type === "hover" && m.on === false), "A sees B hover end");
 

@@ -40,6 +40,10 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .hand button.card:nth-child(odd) { animation-delay:-1.2s; }
 .hand button.card:hover:not(:disabled), .hand button.card:focus-visible { transform:translateY(-18px) scale(1.14); box-shadow:8px 16px 0 #000; animation:none; z-index:1; }
 .hand button.card[aria-pressed="true"] { background:var(--gold); transform:translateY(-22px); }
+.hand button.card { touch-action:none; user-select:none; }
+.hand button.card.dragging { transition:none; animation:none; z-index:5; cursor:grabbing; box-shadow:10px 18px 0 #000; }
+.seat.target .slot, .seat.target .card { outline:3px dashed var(--gold); outline-offset:4px; }
+.seat.drop .slot, .seat.drop .card { outline:3px solid var(--gold); outline-offset:4px; background-color:#fff3; }
 .hand button.card:disabled { opacity:.6; }
 
 .score { text-align:center; animation: pop .6s cubic-bezier(.2,1.6,.4,1) both; }

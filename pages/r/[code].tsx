@@ -16,13 +16,17 @@ export default function Room() {
   const [name, setName] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [state, setState] = useState<State | null>(null);
-  const [cues, setCues] = useState<Record<string, { on: boolean; slot: number }>>({}); // value-less: where the marker sits means nothing
+  const [cues, setCues] = useState<Record<string, { on: boolean; slot: number; seq: number }>>({}); // value-less: where the marker sits means nothing
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [error, setError] = useState("");
   const [mine, setMine] = useState<Card | null>(null);
   const [copied, setCopied] = useState(false);
   const sock = useRef<Socket | null>(null);
   const lastHover = useRef(0);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [drag, setDrag] = useState<{ card: Card; dx: number; dy: number; over: boolean } | null>(null);
+  const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const dropped = useRef(false);
   const round = useRef(0);
 
   useEffect(() => {
@@ -44,9 +48,10 @@ export default function Room() {
         round.current = st.round;
         if (!st.revealed && !st.players.find((p) => p.id === st.you)?.voted) setMine(null);
       } else if (m.type === "hover") setCues((c) => {
-        let slot = c[m.playerId]?.slot ?? 0;
-        if (m.on) while (slot === c[m.playerId]?.slot && c[m.playerId]?.on) slot = Math.floor(Math.random() * 5); // always move to a different random slot
-        return { ...c, [m.playerId]: { on: m.on, slot } };
+        const prev = c[m.playerId]?.slot ?? -1;
+        let slot = prev;
+        if (m.on) while (slot === prev) slot = Math.floor(Math.random() * 5); // always a different slot than the last move, even across an off/on batch
+        return { ...c, [m.playerId]: { on: m.on, slot: m.on ? slot : Math.max(prev, 0), seq: m.seq } };
       });
       else if (m.type === "note") {
         const t = { id: Math.random(), text: `${m.name} ${NOTES[m.kind]}` };
@@ -60,13 +65,40 @@ export default function Room() {
     return () => s.close();
   }, [name, code]);
 
+  // Trailing-edge send: a card-to-card move cancels the pending "off", so others get one card->card change (new seq),
+  // and a hover inside the ~100ms window is delayed, not dropped. Server also enforces ~10/s.
   const hover = (card: Card | null) => {
-    const now = Date.now();
-    if (card && now - lastHover.current < 100) return; // ~10/s; server also enforces
-    lastHover.current = now;
-    sock.current?.send({ type: "hover", card });
+    clearTimeout(hoverTimer.current);
+    const wait = card ? Math.max(0, 100 - (Date.now() - lastHover.current)) : 60;
+    hoverTimer.current = setTimeout(() => { lastHover.current = Date.now(); sock.current?.send({ type: "hover", card }); }, wait);
   };
   const pick = (card: Card) => { setMine(card); sock.current?.send({ type: "vote", card }); };
+  const overSeat = (x: number, y: number) => {
+    const r = document.querySelector(".seat.own")?.getBoundingClientRect();
+    return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  };
+  const onDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    press.current = { x: e.clientX, y: e.clientY, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: React.PointerEvent<HTMLButtonElement>, card: Card) => {
+    const p = press.current;
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    if (!p.moved && Math.hypot(dx, dy) < 6) return;
+    p.moved = true;
+    setDrag({ card, dx, dy, over: overSeat(e.clientX, e.clientY) });
+  };
+  const onUp = (e: React.PointerEvent<HTMLButtonElement>, card: Card) => {
+    const p = press.current;
+    press.current = null;
+    if (!p?.moved) return; // plain click: onClick handles it
+    dropped.current = true; // swallow the click that follows a drag
+    setTimeout(() => (dropped.current = false));
+    if (e.type === "pointerup" && overSeat(e.clientX, e.clientY)) pick(card);
+    setDrag(null); // anywhere else: the CSS transition springs it back to its hand spot
+  };
   const copy = () => navigator.clipboard?.writeText(location.href).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
 
   if (name === null) return null;
@@ -105,8 +137,8 @@ export default function Room() {
           const peek = !p.voted && !state.revealed && p.id !== state.you && cues[p.id]?.on ? cues[p.id] : null;
           const state_ = state.revealed ? (p.vote ? `voted ${p.vote}` : "did not vote") : p.voted ? "has voted" : peek ? "is looking at the cards" : "thinking";
           return (
-            <li key={p.id} className="seat" aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
-              {peek && <div key={peek.slot} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
+            <li key={p.id} className={`seat${p.id === state.you ? " own" : ""}${p.id === state.you && drag?.over ? " drop" : drag && p.id === state.you ? " target" : ""}`} aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
+              {peek && <div key={peek.seq} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
               {state.revealed && p.vote ? <div key="f" className="card flip" aria-hidden>{label(p.vote)}</div>
                 : p.voted ? <div className="card back" aria-hidden>♠</div>
                 : <div className="slot" aria-hidden>…</div>}
@@ -126,10 +158,13 @@ export default function Room() {
 
       <div className="hand" role="group" aria-label="Your cards">
         {DECK.map((c) => (
-          <button key={c} className="card" aria-pressed={mine === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`}
+          <button key={c} aria-pressed={mine === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`}
             disabled={!state || state.revealed}
             onPointerEnter={() => hover(c)} onFocus={() => hover(c)} onPointerLeave={() => hover(null)} onBlur={() => hover(null)}
-            onClick={() => pick(c)}>{label(c)}</button>
+            className={`card${drag?.card === c ? " dragging" : ""}`}
+            style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)` } : undefined}
+            onPointerDown={onDown} onPointerMove={(e) => onMove(e, c)} onPointerUp={(e) => onUp(e, c)} onPointerCancel={(e) => onUp(e, c)}
+            onClick={() => !dropped.current && pick(c)}>{label(c)}</button>
         ))}
       </div>
 
