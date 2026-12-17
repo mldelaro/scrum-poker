@@ -1,0 +1,138 @@
+import { useEffect, useRef, useState } from "react";
+import { connect } from "void/ws";
+import { DECK, type Card } from "../../src/room";
+import "../../src/style.css";
+
+type Player = { id: string; name: string; voted: boolean; hover: Card | null; vote: Card | null };
+type State = { you: string; dealer: string | null; revealed: boolean; round: number; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
+type Socket = ReturnType<typeof connect<"/room/:code">>;
+
+const label = (c: Card) => (c === "coffee" ? "☕" : c);
+const NOTES = { join: "joined", leave: "left", dealer: "is now the dealer" };
+const ERRORS = { full: "Room is full (20 players).", name: "Enter a name (1-24 characters).", rejoin: "" };
+
+export default function Room() {
+  const [code, setCode] = useState("");
+  const [name, setName] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [state, setState] = useState<State | null>(null);
+  const [hovers, setHovers] = useState<Record<string, Card | null>>({});
+  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const [error, setError] = useState("");
+  const [mine, setMine] = useState<Card | null>(null);
+  const [copied, setCopied] = useState(false);
+  const sock = useRef<Socket | null>(null);
+  const lastHover = useRef(0);
+
+  useEffect(() => {
+    setCode(location.pathname.split("/").pop()!.toUpperCase());
+    const n = localStorage.getItem("poker-name");
+    setName(n?.trim() ? n : "");
+  }, []);
+
+  useEffect(() => {
+    if (!name || !code) return;
+    const s = connect("/room/:code", { params: { code } });
+    sock.current = s;
+    s.on("open", () => s.send({ type: "join", name }));
+    s.on("message", (m) => {
+      if (m.type === "state") {
+        const st = m as unknown as State;
+        setState(st);
+        setHovers(Object.fromEntries(st.players.map((p) => [p.id, p.hover])));
+        if (!st.revealed && !st.players.find((p) => p.id === st.you)?.voted) setMine(null);
+      } else if (m.type === "hover") setHovers((h) => ({ ...h, [m.id]: m.card }));
+      else if (m.type === "note") {
+        const t = { id: Math.random(), text: `${m.name} ${NOTES[m.kind]}` };
+        setToasts((x) => [...x.slice(-3), t]);
+        setTimeout(() => setToasts((x) => x.filter((y) => y.id !== t.id)), 3000);
+      } else if (m.type === "error") {
+        if (m.code === "rejoin") s.send({ type: "join", name });
+        else setError(ERRORS[m.code]);
+      }
+    });
+    return () => s.close();
+  }, [name, code]);
+
+  const hover = (card: Card | null) => {
+    const now = Date.now();
+    if (card && now - lastHover.current < 100) return; // ~10/s; server also enforces
+    lastHover.current = now;
+    sock.current?.send({ type: "hover", card });
+  };
+  const pick = (card: Card) => { setMine(card); sock.current?.send({ type: "vote", card }); };
+  const copy = () => navigator.clipboard?.writeText(location.href).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+
+  if (name === null) return null;
+  if (!name) {
+    return (
+      <main>
+        <h1>Room <span>{code}</span></h1>
+        <form className="panel row" onSubmit={(e) => { e.preventDefault(); const n = draft.trim().slice(0, 24); if (n) { localStorage.setItem("poker-name", n); setName(n); } }}>
+          <label>Your name <input value={draft} maxLength={24} required autoFocus onChange={(e) => setDraft(e.target.value)} /></label>
+          <button>Take a seat</button>
+        </form>
+      </main>
+    );
+  }
+
+  const isDealer = state?.dealer === state?.you;
+  const dealer = state?.players.find((p) => p.id === state.dealer);
+  const voted = state?.players.filter((p) => p.voted).length ?? 0;
+  const total = state?.players.length ?? 0;
+  const status = !state ? "Connecting…" : state.revealed ? "Cards revealed." : isDealer ? `${voted} of ${total} voted.` : `Waiting for ${dealer?.name ?? "the dealer"} to reveal. ${voted} of ${total} voted.`;
+
+  return (
+    <main>
+      <h1>Scrum <span>Poker</span></h1>
+      <div className="panel row">
+        <span>Room <span className="code">{code}</span></span>
+        <button className="alt" onClick={copy}>{copied ? "Copied!" : "Copy link"}</button>
+        {state && <span>Round {state.round}</span>}
+      </div>
+      {error && <p role="alert" className="panel">{error}</p>}
+      <p className="status" role="status">{status}</p>
+
+      <ul className="table" aria-label="Players" style={{ listStyle: "none", margin: 0 }}>
+        {state?.players.map((p) => {
+          const peek = !p.voted && !state.revealed ? hovers[p.id] : null;
+          const state_ = state.revealed ? (p.vote ? `voted ${p.vote}` : "did not vote") : p.voted ? "has voted" : peek ? "considering a card" : "thinking";
+          return (
+            <li key={p.id} className="seat" aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ""}${p.id === state.you ? ", you" : ""}: ${state_}`}>
+              {peek && <div className="card peek" aria-hidden>{label(peek)}</div>}
+              {state.revealed && p.vote ? <div key="f" className="card flip" aria-hidden>{label(p.vote)}</div>
+                : p.voted ? <div className="card back" aria-hidden>♠</div>
+                : <div className="slot" aria-hidden>…</div>}
+              <div className="name" aria-hidden>{p.id === state.dealer && <span className="dealer">★ </span>}{p.name}{p.id === state.you && " (you)"}</div>
+            </li>
+          );
+        })}
+      </ul>
+
+      {state?.revealed && state.stats && (
+        <div className="score" aria-live="polite">
+          {state.stats.average !== null && <><span>Average</span><b>{state.stats.average}</b></>}
+          {state.stats.consensus && <span className="banner">Consensus!</span>}
+        </div>
+      )}
+
+      <div className="hand" role="group" aria-label="Your cards">
+        {DECK.map((c) => (
+          <button key={c} className="card" aria-pressed={mine === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`}
+            disabled={!state || state.revealed}
+            onPointerEnter={() => hover(c)} onFocus={() => hover(c)} onPointerLeave={() => hover(null)} onBlur={() => hover(null)}
+            onClick={() => pick(c)}>{label(c)}</button>
+        ))}
+      </div>
+
+      {isDealer && (
+        <div className="row" style={{ justifyContent: "center" }}>
+          <button disabled={!state || state.revealed || voted === 0} onClick={() => sock.current?.send({ type: "reveal" })}>Reveal</button>
+          <button className="alt" disabled={!state?.revealed} onClick={() => sock.current?.send({ type: "reset" })}>New round</button>
+        </div>
+      )}
+      <div className="toasts" aria-hidden>{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
+      <div className="sr-only" style={{ position: "absolute", left: -9999 }} role="status">{toasts.at(-1)?.text}</div>
+    </main>
+  );
+}

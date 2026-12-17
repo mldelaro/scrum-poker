@@ -25,6 +25,9 @@
     "crons",
     "queues"
   ],
+  "exclude": [
+    "src/**/*.test.ts"
+  ],
   "files": [
     "./.void/routes.d.ts"
   ]

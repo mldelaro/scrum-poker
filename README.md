@@ -21,7 +21,7 @@
 
 A lightweight Scrum poker app for blind story-point estimation, keeping agile teams unbiased until everyone votes.
 
-The app runs on ASU Vibe Hosting at [scrum-poker.void.asu.edu][site-url], behind ASU sign-in (Cloudflare Access). Today it is a splash page only.
+The app runs on ASU Vibe Hosting at [scrum-poker.void.asu.edu][site-url]. It is a public, anonymous, realtime planning poker room: WebSockets with one Durable Object per room, no sign-in, no stored data. Self-checks: `node src/room.test.ts` (room logic) and `node src/e2e.mjs ws://localhost:5173` (two clients against `just local`).
 
 [Back to top](#scrum-poker)
 
