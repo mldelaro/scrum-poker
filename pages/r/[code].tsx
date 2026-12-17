@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { connect } from "void/ws";
-import { DECK, type Card } from "../../src/room";
+import { DECK, groupRows, type Card } from "../../src/room";
 import "../../src/style.css";
 
 type Player = { id: string; name: string; voted: boolean; voteSeq: number; vote: Card | null };
@@ -29,6 +29,26 @@ export default function Room() {
   const dropped = useRef(false);
   const round = useRef(0);
   const left = useRef(false);
+  const rects = useRef(new Map<string, { x: number; y: number }>());
+
+  // FLIP: every [data-pid] card remembers its page position; a row card that landed elsewhere starts at the old spot and transitions to the new one.
+  // shortcut: a move interrupted mid-flight restarts from its in-flight position; fine for a few cards.
+  useLayoutEffect(() => {
+    const next = new Map<string, { x: number; y: number }>();
+    document.querySelectorAll<HTMLElement>("[data-pid]").forEach((el) => {
+      const r = el.getBoundingClientRect(), id = el.dataset.pid!;
+      const pos = { x: r.left + scrollX, y: r.top + scrollY }, old = rects.current.get(id);
+      next.set(id, pos);
+      if (el.dataset.flip && old && (old.x !== pos.x || old.y !== pos.y)) {
+        el.style.transition = "none";
+        el.style.transform = `translate(${old.x - pos.x}px, ${old.y - pos.y}px)`;
+        el.getBoundingClientRect();
+        el.style.transition = "";
+        el.style.transform = "";
+      }
+    });
+    rects.current = next;
+  });
 
   useEffect(() => {
     setCode(location.pathname.split("/").pop()!.toUpperCase());
@@ -75,9 +95,11 @@ export default function Room() {
     hoverTimer.current = setTimeout(() => { lastHover.current = Date.now(); sock.current?.send({ type: "hover", card }); }, wait);
   };
   const pick = (card: Card) => { setMine(card); sock.current?.send({ type: "vote", card }); };
-  const overSeat = (x: number, y: number) => {
+  // Drop target: before reveal, your own seat (plays the dragged card); after reveal, any row (plays that row's value).
+  const dropCard = (x: number, y: number, card: Card): Card | null => {
+    if (state?.revealed) return (document.elementsFromPoint(x, y).find((e) => (e as HTMLElement).dataset.row) as HTMLElement | undefined)?.dataset.row as Card ?? null;
     const r = document.querySelector(".seat.own")?.getBoundingClientRect();
-    return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    return r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom ? card : null;
   };
   const onDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
@@ -90,7 +112,7 @@ export default function Room() {
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     if (!p.moved && Math.hypot(dx, dy) < 6) return;
     p.moved = true;
-    setDrag({ card, dx, dy, over: overSeat(e.clientX, e.clientY) });
+    setDrag({ card, dx, dy, over: !!dropCard(e.clientX, e.clientY, card) });
   };
   const onUp = (e: React.PointerEvent<HTMLButtonElement>, card: Card) => {
     const p = press.current;
@@ -98,7 +120,8 @@ export default function Room() {
     if (!p?.moved) return; // plain click: onClick handles it
     dropped.current = true; // swallow the click that follows a drag
     setTimeout(() => (dropped.current = false));
-    if (e.type === "pointerup" && overSeat(e.clientX, e.clientY)) pick(card);
+    const to = e.type === "pointerup" ? dropCard(e.clientX, e.clientY, card) : null;
+    if (to) pick(to);
     setDrag(null); // anywhere else: the CSS transition springs it back to its hand spot
   };
   // Server removes us at once on "leave"; the short delay lets the message flush before navigating home. Name stays in localStorage.
@@ -127,9 +150,11 @@ export default function Room() {
   const voted = state?.players.filter((p) => p.voted).length ?? 0;
   const total = state?.players.length ?? 0;
   const me = state?.players.find((p) => p.id === state.you);
+  const picked = state?.revealed ? me?.vote ?? null : mine; // after reveal the server's value is the truth
+  const grouped = state?.revealed ? groupRows(state.players.map((p) => ({ id: p.id, vote: p.vote }))) : null;
   const tip = !state ? "Connecting…"
     : state.phase === "waiting" ? (isDealer ? "Deal when you're ready" : "Waiting for the dealer to deal")
-    : state.revealed ? (isDealer ? "Deal the next round" : "Waiting for the dealer to deal the next round")
+    : state.revealed ? "Cards are face up. Move to the majority or keep your pick" + (isDealer ? ". Deal the next round when ready" : "")
     : (me?.voted ? "Card played. You can change it until the reveal" : "Pick a card (drag it to your seat or click it)") + (isDealer ? `. Reveal when everyone's in (${voted}/${total} played)` : "");
 
   return (
@@ -143,8 +168,33 @@ export default function Room() {
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
-      <p className="status tip" role="status" aria-live="polite">{tip}</p>
 
+      {grouped && state ? (
+        <ul className="rows" aria-label="Revealed cards by value" style={{ listStyle: "none", margin: 0 }}>
+          {grouped.rows.map((r) => (
+            <li key={r.card} data-row={r.card} className={`vrow${r.majority ? " major" : ""}${r.outlier ? " outlier" : ""}${drag ? " target" : ""}`}
+              aria-label={`${r.card === "coffee" ? "Coffee" : r.card}: ${r.ids.length} ${r.ids.length === 1 ? "player" : "players"}${r.majority ? ", majority" : ""}${r.outlier ? ", outlier" : ""}`}>
+              <div className="rhead" aria-hidden>
+                <b>{label(r.card)}</b><span>×{r.ids.length}</span>
+                {r.majority && !grouped.consensus && <em className="tag">★ Majority</em>}
+                {r.outlier && <em className="tag out">⚠ Outlier</em>}
+              </div>
+              <div className="rcards">
+                {r.ids.map((id) => {
+                  const p = state.players.find((x) => x.id === id)!;
+                  return (
+                    <div key={id} data-pid={id} data-flip="1" className={`rcard${id === state.you ? " own" : ""}`}>
+                      <div className="card" aria-hidden>{label(r.card)}</div>
+                      <div className="name">{p.name}{id === state.you ? " (you)" : ""}{id === state.dealer ? " ★" : ""}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </li>
+          ))}
+          {state.players.some((p) => !p.vote) && <li className="vrow none"><div className="rhead"><b>No card</b></div><div className="name">{state.players.filter((p) => !p.vote).map((p) => p.name).join(", ")}</div></li>}
+        </ul>
+      ) : (
       <ul className="table" aria-label="Players" style={{ listStyle: "none", margin: 0 }}>
         {state?.players.map((p) => {
           const peek = !state.revealed && p.id !== state.you && cues[p.id]?.on ? cues[p.id] : null;
@@ -153,7 +203,7 @@ export default function Room() {
             <li key={p.id} className={`seat${p.id === state.you ? " own" : ""}${p.id === state.you && drag?.over ? " drop" : drag && p.id === state.you ? " target" : ""}`} aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
               {peek && <div key={peek.seq} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
               {state.revealed && p.vote ? <div key="f" className="card flip" aria-hidden>{label(p.vote)}</div>
-                : p.voted ? <div key={p.voteSeq} className="card back" aria-hidden>♠</div>
+                : p.voted ? <div key={p.voteSeq} data-pid={p.id} className="card back" aria-hidden>♠</div>
                 : <div className="slot" aria-hidden>…</div>}
               {p.id === state.dealer && <div className="dealer-tag" aria-hidden>★ Dealer</div>}
               <div className="name" aria-hidden>{p.name}</div>
@@ -162,19 +212,20 @@ export default function Room() {
           );
         })}
       </ul>
+      )}
 
       {state?.revealed && state.stats && (
         <div className="score" aria-live="polite">
           {state.stats.average !== null && <><span>Average</span><b>{state.stats.average}</b></>}
-          {state.stats.consensus && <span className="banner">Consensus!</span>}
+          {grouped?.consensus && <span className="banner">Consensus!</span>}
         </div>
       )}
 
-      {state?.phase === "voting" ? (
+      {state && state.phase !== "waiting" ? (
         <div key={state.round} className="hand" role="group" aria-label="Your cards">
           {DECK.map((c, i) => (
             <div key={c} className={`hand-deal${drag?.card === c ? " up" : ""}`} style={{ "--i": i } as React.CSSProperties}><div className="hand-idle" style={{ "--i": i } as React.CSSProperties}>
-            <button aria-pressed={mine === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`} style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)` } : undefined}
+            <button aria-pressed={picked === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`} style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)` } : undefined}
               onPointerEnter={() => hover(c)} onFocus={() => hover(c)} onPointerLeave={() => hover(null)} onBlur={() => hover(null)}
               className={`card${drag?.card === c ? " dragging" : ""}`}
               onPointerDown={onDown} onPointerMove={(e) => onMove(e, c)} onPointerUp={(e) => onUp(e, c)} onPointerCancel={(e) => onUp(e, c)}
@@ -188,6 +239,8 @@ export default function Room() {
           {DECK.map((c, i) => <div key={c} className="dc" style={{ "--i": i } as React.CSSProperties} aria-hidden><div className="dc-face" style={{ "--i": i } as React.CSSProperties}><span>{label(c)}</span></div></div>)}
         </div>
       )}
+
+      <p className="status tip" role="status" aria-live="polite">{tip}</p>
 
       {isDealer && state && (
         <div className="row" style={{ justifyContent: "center" }}>

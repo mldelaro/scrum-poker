@@ -1,6 +1,6 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { cleanName, deal, hover, join, leave, newRoom, reveal, view, vote } from "./room.ts";
+import { cleanName, deal, groupRows, hover, join, leave, newRoom, reveal, view, vote } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -53,13 +53,32 @@ const v = view(r, "a");
 assert.deepEqual(v.players.map((p) => p.vote), ["8", "5", "5"]);
 assert.equal(v.stats!.average, 6);
 assert.equal(v.stats!.consensus, null);
-assert.ok(!vote(r, "b", "3") && hover(r, "b", "3") === null, "no voting after reveal");
+assert.ok(hover(r, "b", "3") === null, "no hover after reveal");
+// live re-vote after reveal: accepted, value broadcast, stats follow, voteSeq bumps
+const sq = view(r, "a").players.find((p) => p.id === "b")!.voteSeq;
+assert.ok(vote(r, "b", "8"));
+const v2 = view(r, "a");
+assert.deepEqual(v2.players.map((p) => p.vote), ["8", "8", "5"], "re-vote visible live");
+assert.equal(v2.players.find((p) => p.id === "b")!.voteSeq, sq + 1);
+assert.equal(v2.stats!.average, 7);
+assert.ok(vote(r, "b", "5") && r.phase === "revealed");
 assert.ok(!deal(r, "b"), "non-dealer cannot deal");
 assert.ok(deal(r, "a") && r.phase === "voting" && r.round === 2 && r.players.every((p) => !p.vote), "deal clears votes, next round");
 assert.ok(vote(r, "b", "3") && reveal(r, "a") && r.phase === "revealed");
 assert.ok(deal(r, "a") && r.round === 3);
 leave(r, "a");
 assert.equal(r.dealer, "b", "dealer handoff");
+
+// groupRows: majority, ties, outliers, consensus, neutral ?/coffee
+const g = (...v: (string | null)[]) => groupRows(v.map((vote, i) => ({ id: "p" + i, vote: vote as never })));
+const flags = (x: ReturnType<typeof g>) => x.rows.map((r) => r.card + (r.majority ? "M" : "") + (r.outlier ? "O" : ""));
+assert.deepEqual(flags(g("5", "5", "8", "13", "3")), ["3", "5M", "8", "13O"], "13 is two steps from 5; 3 and 8 are one");
+assert.deepEqual(flags(g("5", "5", "8", "8", "21")), ["5M", "8M", "21O"], "ties: all tied are majority");
+assert.deepEqual(flags(g("3", "3", "?", "coffee", "0")), ["0O", "3M", "?", "coffee"], "?/coffee neutral, 0 is two steps from 3");
+assert.deepEqual(flags(g("?", "?", "1", "21")), ["1", "21", "?M"], "no numeric majority: no outliers");
+assert.deepEqual(g("8", "8", null).rows.map((r) => r.ids.length), [2], "non-voters are not rows");
+assert.ok(g("8", "8").consensus && !g("8").consensus && !g("8", "5").consensus && !g("?", "?", "?").rows[0].outlier);
+assert.deepEqual(g("1", "1", "13").rows[0].ids, ["p0", "p1"]);
 
 for (let i = 0; i < 30; i++) join(r, "x" + i, "P");
 assert.equal(r.players.length, 20, "player cap");

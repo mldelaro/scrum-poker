@@ -66,8 +66,14 @@ a.send({ type: "reveal" }); await sleep(300);
 assert.ok(b.last().revealed && b.last().stats.average === 9, "reveal shows values + avg");
 assert.deepEqual(b.last().players.map((p) => p.vote).sort(), ["13", "5"]);
 
-b.send({ type: "vote", card: "1" }); await sleep(200);
-assert.deepEqual(b.last().players.map((p) => p.vote).sort(), ["13", "5"], "no votes after reveal");
+const bid = b.last().you, bs = a.last().players.find((p) => p.id === bid).voteSeq;
+b.send({ type: "vote", card: "5" }); await sleep(300);
+assert.deepEqual(a.last().players.map((p) => p.vote).sort(), ["5", "5"], "A sees B's re-vote after reveal");
+assert.equal(a.last().stats.average, 5);
+assert.ok(a.last().stats.consensus === "5" && a.last().players.find((p) => p.id === bid).voteSeq === bs + 1, "live consensus, voteSeq bumped");
+const nh2 = b.log.filter((m) => m.type === "hover").length;
+a.send({ type: "hover", card: "8" }); await sleep(300);
+assert.equal(b.log.filter((m) => m.type === "hover").length, nh2, "no hover after reveal");
 b.send({ type: "deal" }); await sleep(300);
 assert.equal(b.last().phase, "revealed", "non-dealer cannot deal");
 a.send({ type: "deal" }); await sleep(300);

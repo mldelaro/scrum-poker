@@ -39,6 +39,22 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .card.flip { animation: flip .6s ease-out both; }
 .peek { position:absolute; top:-26px; left:calc(50% - 22px + (var(--s, 0) - 2) * 16px); width:44px; height:62px; margin:0; transform:rotate(-8deg); animation: wobble .6s ease-in-out infinite alternate; z-index:2; transition:left .15s; }
 
+/* Revealed: one row per value. Majority = gold; outlier = dashed red edge AND a text tag; "?"/coffee stay neutral. */
+.rows { display:flex; flex-direction:column; gap:10px; padding:16px 0; }
+.vrow { display:flex; align-items:center; gap:16px; flex-wrap:wrap; padding:10px 14px; background:#000a; border:3px solid #fff5; box-shadow:4px 4px 0 #000; }
+.vrow.major { border-color:var(--gold); background:#FFC62722; box-shadow:0 0 18px 2px #FFC627aa, 4px 4px 0 #000; }
+.vrow.outlier { border:3px dashed #ff6b6b; }
+.vrow.target { outline:3px dashed var(--gold); outline-offset:3px; }
+.rhead { display:flex; align-items:center; gap:10px; min-width:150px; }
+.rhead b { font-size:2rem; min-width:2.2ch; text-align:center; color:var(--gold); text-shadow:3px 3px 0 #000; }
+.tag { font-style:normal; font-weight:900; font-size:.75rem; text-transform:uppercase; padding:1px 8px; background:var(--gold); color:var(--ink); border:2px solid #000; }
+.tag.out { background:#ff6b6b; }
+.rcards { display:flex; flex-wrap:wrap; gap:12px; }
+.rcard { width:78px; text-align:center; transition:transform .5s cubic-bezier(.34,1.2,.64,1); }
+.rcard .card { width:56px; height:78px; font-size:1.5rem; }
+.rcard .name { font-size:.8rem; font-weight:700; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rcard.own .card { outline:3px solid var(--gold); outline-offset:2px; }
+
 .hand { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; padding:18px 0; }
 /* Three layers per card: .hand-deal (one-shot fly-in), .hand-idle (bob), button.card (hover/drag/snap-back via transition only). No rule below ever changes `animation` on hover/focus/drag, so nothing can restart. */
 .hand-deal { position:relative; z-index:0; transition:z-index .15s; animation: dealin .5s cubic-bezier(.2,1.2,.4,1) backwards; animation-delay: calc(var(--i) * 70ms); }
@@ -67,7 +83,7 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 
 .score { text-align:center; animation: pop .6s cubic-bezier(.2,1.6,.4,1) both; }
 .score b { font-size:4rem; color:var(--gold); text-shadow:4px 4px 0 #000; display:block; }
-.banner { display:inline-block; background:var(--gold); color:var(--ink); border:3px solid #000; padding:4px 14px; font-weight:900; transform:rotate(-3deg); }
+.banner { animation: pop .6s cubic-bezier(.2,1.6,.4,1) both; font-size:1.6rem; display:inline-block; background:var(--gold); color:var(--ink); border:3px solid #000; padding:4px 14px; font-weight:900; transform:rotate(-3deg); }
 .toasts { position:fixed; bottom:12px; left:12px; right:12px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; pointer-events:none; }
 .toast { background:var(--paper); color:var(--ink); border:3px solid #000; padding:6px 12px; font-weight:700; animation: deal .3s both; }
 

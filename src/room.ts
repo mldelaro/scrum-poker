@@ -34,7 +34,7 @@ export function leave(room: Room, id: string): Player | undefined {
 
 export function vote(room: Room, id: string, card: Card): boolean {
   const p = room.players.find((p) => p.id === id);
-  if (!p || room.phase !== "voting") return false;
+  if (!p || room.phase === "waiting") return false; // after reveal votes are public, so players may still change their card
   p.vote = card;
   p.voteSeq = (p.voteSeq ?? 0) + 1; // every vote (even the same card) bumps it, so clients replay the face-down card; it never carries the value
   return true;
@@ -70,6 +70,28 @@ export function stats(room: Room) {
   return {
     average: nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10 : null,
     consensus: votes.length > 1 && votes.every((v) => v === votes[0]) ? votes[0] : null,
+  };
+}
+
+const isNum = (c: Card) => c !== "?" && c !== "coffee";
+/**
+ * One row per distinct vote, in deck order. Majority = largest row (ties: all tied). Outlier = numeric row more than
+ * one deck step from every numeric majority row; "?" and coffee are never outliers. Consensus = 2+ voters, one row.
+ */
+export function groupRows(votes: { id: string; vote: Card | null }[]) {
+  const rows = DECK.flatMap((card) => {
+    const ids = votes.filter((v) => v.vote === card).map((v) => v.id);
+    return ids.length ? [{ card, ids }] : [];
+  });
+  const max = Math.max(0, ...rows.map((r) => r.ids.length));
+  const anchors = rows.filter((r) => r.ids.length === max && isNum(r.card)).map((r) => DECK.indexOf(r.card));
+  return {
+    rows: rows.map((r) => ({
+      ...r,
+      majority: r.ids.length === max,
+      outlier: isNum(r.card) && anchors.length > 0 && anchors.every((a) => Math.abs(a - DECK.indexOf(r.card)) > 1),
+    })),
+    consensus: rows.length === 1 && rows[0].ids.length > 1,
   };
 }
 
