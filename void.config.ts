@@ -4,5 +4,10 @@ import { defineConfig } from 'void/config';
 export default defineConfig({
   "worker": {
     "compatibility_date": "2026-02-24"
+  },
+  "head": {
+    "htmlAttrs": { "lang": "en" },
+    "meta": [{ "name": "theme-color", "content": "#8C1D40" }],
+    "link": [{ "rel": "icon", "type": "image/svg+xml", "href": "/favicon.svg" }]
   }
 });
