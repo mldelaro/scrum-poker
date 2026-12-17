@@ -25,18 +25,20 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .table { display:flex; flex-wrap:wrap; gap:22px 18px; justify-content:center; padding:24px 8px; min-height:190px; }
 .seat { width:92px; text-align:center; position:relative; animation: deal .45s cubic-bezier(.2,1.4,.4,1) both; }
 .seat .name { font-size:.85rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:6px; }
-.seat .dealer { color:var(--gold); }
+.dealer-tag { display:inline-block; margin-top:4px; padding:1px 8px; background:var(--gold); color:var(--ink); border:2px solid #000; box-shadow:2px 2px 0 #000; font-size:.7rem; font-weight:900; text-transform:uppercase; transform:rotate(-3deg); }
+.role { display:inline-block; margin:8px 0 0; padding:6px 16px; font-weight:900; text-transform:uppercase; letter-spacing:.05em; color:var(--paper); background:var(--dark); border:3px solid var(--paper); box-shadow:4px 4px 0 #000; }
+.role.is-dealer { color:var(--ink); background:var(--gold); border-color:#000; transform:rotate(-1.5deg); }
 .slot { width:70px; height:98px; margin:0 auto; border:3px dashed #fff8; display:grid; place-items:center; font-size:1.4rem; }
 .card { width:70px; height:98px; margin:0 auto; display:grid; place-items:center; font-weight:900; font-size:1.9rem;
   color:var(--ink); background:var(--paper); border:4px solid #000; box-shadow:4px 4px 0 #000; }
 .card.back { background: repeating-linear-gradient(45deg, var(--maroon) 0 6px, var(--dark) 6px 12px); color:var(--gold); border-color:var(--gold); animation: deal .35s ease-out both; }
 .card.flip { animation: flip .6s ease-out both; }
-.peek { position:absolute; top:-26px; left:50%; width:44px; height:62px; font-size:1.2rem; margin-left:-22px; transform:rotate(-8deg); animation: wobble .6s ease-in-out infinite alternate; z-index:2; }
+.peek { position:absolute; top:-26px; left:calc(50% - 22px + (var(--s, 0) - 2) * 16px); width:44px; height:62px; margin:0; transform:rotate(-8deg); animation: wobble .6s ease-in-out infinite alternate; z-index:2; transition:left .15s; }
 
 .hand { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; padding:18px 0; }
-.hand button.card { cursor:pointer; padding:0; text-transform:none; font-size:2rem; width:78px; height:110px; transition:transform .12s; animation: idle 3s ease-in-out infinite alternate; }
+.hand button.card { cursor:pointer; padding:0; text-transform:none; font-size:2rem; width:78px; height:110px; transition:transform .15s cubic-bezier(.34,1.56,.64,1), box-shadow .15s; animation: idle 3s ease-in-out infinite alternate; }
 .hand button.card:nth-child(odd) { animation-delay:-1.2s; }
-.hand button.card:hover:not(:disabled), .hand button.card:focus-visible { transform:translateY(-14px) rotate(-5deg) scale(1.08); animation:none; }
+.hand button.card:hover:not(:disabled), .hand button.card:focus-visible { transform:translateY(-18px) scale(1.14); box-shadow:8px 16px 0 #000; animation:none; z-index:1; }
 .hand button.card[aria-pressed="true"] { background:var(--gold); transform:translateY(-22px); }
 .hand button.card:disabled { opacity:.6; }
 
@@ -49,8 +51,9 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 @keyframes deal { from { opacity:0; transform:translateY(-40px) rotate(-15deg) scale(.7); } }
 @keyframes flip { 0% { transform:rotateY(180deg) scale(.9); } 60% { transform:rotateY(-12deg) scale(1.1); } 100% { transform:none; } }
 @keyframes wobble { to { transform:rotate(8deg) translateY(-4px); } }
-@keyframes idle { to { transform:rotate(1.5deg) translateY(-3px); } }
+@keyframes idle { to { transform:rotate(2.5deg) translateY(-7px); } }
 @keyframes pop { 0% { transform:scale(.3); opacity:0; } 100% { transform:none; opacity:1; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation:none !important; transition:none !important; }
+  .hand button.card:hover:not(:disabled), .hand button.card:focus-visible { transform:none; background:var(--gold); }
 }

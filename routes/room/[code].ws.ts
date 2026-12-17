@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRoom } from "void/ws";
-import { cleanName, DECK, join, leave, MAX_PLAYERS, newRoom, reset, reveal, view, vote, type Room } from "../../src/room";
+import { cleanName, DECK, hover, join, leave, MAX_PLAYERS, newRoom, reset, reveal, view, vote, type Room } from "../../src/room";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
@@ -13,7 +13,7 @@ const Client = z.discriminatedUnion("type", [
 // Server messages are built by `view()`, which only includes vote values after reveal.
 const Server = z.union([
   z.looseObject({ type: z.literal("state") }),
-  z.object({ type: z.literal("hover"), id: z.string(), card: Card.nullable() }),
+  z.object({ type: z.literal("hover"), playerId: z.string(), on: z.boolean(), seq: z.number() }),
   z.object({ type: z.literal("note"), kind: z.enum(["join", "leave", "dealer"]), name: z.string() }),
   z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name"]) }),
 ]);
@@ -71,8 +71,9 @@ export default defineRoom({
     if (!player) return me.send({ type: "error", code: "rejoin" });
 
     if (msg.type === "hover") {
-      player.hover = msg.card; // not persisted: cosmetic only
-      return hub.broadcast({ type: "hover", id: me.id, card: msg.card }, [me.id]);
+      const h = hover(room, me.id, msg.card); // not persisted: cosmetic only. Others learn that it moved, never which card.
+      if (h) await hub.broadcast(h, [me.id]);
+      return;
     }
     const ok = msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : reset(room, me.id);
     if (ok) {

@@ -19,10 +19,16 @@ assert.ok(a.log.some((m) => m.type === "note" && m.kind === "join" && m.name ===
 assert.equal(a.last().dealer, a.last().you, "creator is dealer");
 
 b.send({ type: "hover", card: "8" }); await sleep(300);
-assert.ok(a.log.some((m) => m.type === "hover" && m.card === "8"), "A sees B hover");
+const hv = a.log.filter((m) => m.type === "hover");
+assert.ok(hv.some((m) => m.on === true && m.playerId === b.last().you), "A sees B hover moved");
+b.send({ type: "hover", card: null }); await sleep(300);
+assert.ok(a.log.some((m) => m.type === "hover" && m.on === false), "A sees B hover end");
 
 b.send({ type: "vote", card: "13" }); a.send({ type: "vote", card: "5" }); await sleep(400);
 assert.ok(a.last().players.every((p) => p.voted && p.vote === null), "face-down for all");
+// no card value/index in any hover message, and none in state
+for (const m of [...a.log, ...b.log].filter((m) => m.type === "hover")) assert.deepEqual(Object.keys(m).sort(), ["on", "playerId", "seq", "type"], "hover shape");
+assert.ok(![...a.log, ...b.log].some((m) => m.type === "state" && m.players.some((p) => "hover" in p)), "state carries no hover");
 const leak = [...a.log, ...b.log].some((m) => /"vote":"/.test(JSON.stringify(m)));
 assert.ok(!leak, "no vote value before reveal");
 

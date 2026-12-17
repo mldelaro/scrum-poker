@@ -3,7 +3,7 @@ export const DECK = ["0", "1", "2", "3", "5", "8", "13", "21", "?", "coffee"] as
 export type Card = (typeof DECK)[number];
 export const MAX_PLAYERS = 20;
 
-export type Player = { id: string; name: string; vote: Card | null; hover: Card | null };
+export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number };
 export type Room = { players: Player[]; dealer: string | null; revealed: boolean; round: number };
 
 export const newRoom = (): Room => ({ players: [], dealer: null, revealed: false, round: 1 });
@@ -52,6 +52,14 @@ export function reset(room: Room, id: string): boolean {
   return true;
 }
 
+/** Records a hover. Returns the only thing others may learn (hover moved or ended), never which card; null if nothing changed. */
+export function hover(room: Room, id: string, card: Card | null) {
+  const p = room.players.find((p) => p.id === id);
+  if (!p || room.revealed || p.hover === card) return null;
+  p.hover = card;
+  return { type: "hover" as const, playerId: id, on: card !== null, seq: (p.seq = (p.seq ?? 0) + 1) };
+}
+
 /** Average of numeric votes, and whether every vote is the same card. */
 export function stats(room: Room) {
   const votes = room.players.flatMap((p) => (p.vote ? [p.vote] : []));
@@ -74,7 +82,6 @@ export function view(room: Room, you: string) {
       id: p.id,
       name: p.name,
       voted: !!p.vote,
-      hover: p.hover,
       vote: room.revealed ? p.vote : null,
     })),
     stats: room.revealed ? stats(room) : null,

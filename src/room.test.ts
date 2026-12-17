@@ -1,6 +1,6 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { cleanName, join, leave, newRoom, reset, reveal, view, vote } from "./room.ts";
+import { cleanName, hover, join, leave, newRoom, reset, reveal, view, vote } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -12,6 +12,14 @@ join(r, "b", "Bo");
 join(r, "c", "Cy");
 assert.equal(r.dealer, "a");
 assert.ok(vote(r, "b", "5") && vote(r, "c", "5") && vote(r, "a", "8"));
+
+// hover: others only learn that it moved; no card value or index anywhere in the message or the state
+const h1 = hover(r, "b", "13")!;
+assert.deepEqual(Object.keys(h1).sort(), ["on", "playerId", "seq", "type"]);
+assert.ok(h1.on && !/13/.test(JSON.stringify(h1)));
+assert.equal(hover(r, "b", "13"), null, "no change, no message");
+assert.equal(hover(r, "b", null)!.on, false);
+assert.ok(!JSON.stringify(view(r, "c")).includes('"hover"'), "state has no hover");
 
 // blindness: no vote value anywhere in the pre-reveal payload
 assert.ok(!/"vote":"/.test(JSON.stringify(view(r, "b"))));

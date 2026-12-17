@@ -3,7 +3,7 @@ import { connect } from "void/ws";
 import { DECK, type Card } from "../../src/room";
 import "../../src/style.css";
 
-type Player = { id: string; name: string; voted: boolean; hover: Card | null; vote: Card | null };
+type Player = { id: string; name: string; voted: boolean; vote: Card | null };
 type State = { you: string; dealer: string | null; revealed: boolean; round: number; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
@@ -16,13 +16,14 @@ export default function Room() {
   const [name, setName] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [state, setState] = useState<State | null>(null);
-  const [hovers, setHovers] = useState<Record<string, Card | null>>({});
+  const [cues, setCues] = useState<Record<string, { on: boolean; slot: number }>>({}); // value-less: where the marker sits means nothing
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [error, setError] = useState("");
   const [mine, setMine] = useState<Card | null>(null);
   const [copied, setCopied] = useState(false);
   const sock = useRef<Socket | null>(null);
   const lastHover = useRef(0);
+  const round = useRef(0);
 
   useEffect(() => {
     setCode(location.pathname.split("/").pop()!.toUpperCase());
@@ -39,9 +40,14 @@ export default function Room() {
       if (m.type === "state") {
         const st = m as unknown as State;
         setState(st);
-        setHovers(Object.fromEntries(st.players.map((p) => [p.id, p.hover])));
+        if (st.revealed || st.round !== round.current) setCues({});
+        round.current = st.round;
         if (!st.revealed && !st.players.find((p) => p.id === st.you)?.voted) setMine(null);
-      } else if (m.type === "hover") setHovers((h) => ({ ...h, [m.id]: m.card }));
+      } else if (m.type === "hover") setCues((c) => {
+        let slot = c[m.playerId]?.slot ?? 0;
+        if (m.on) while (slot === c[m.playerId]?.slot && c[m.playerId]?.on) slot = Math.floor(Math.random() * 5); // always move to a different random slot
+        return { ...c, [m.playerId]: { on: m.on, slot } };
+      });
       else if (m.type === "note") {
         const t = { id: Math.random(), text: `${m.name} ${NOTES[m.kind]}` };
         setToasts((x) => [...x.slice(-3), t]);
@@ -91,19 +97,21 @@ export default function Room() {
         {state && <span>Round {state.round}</span>}
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
+      {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
       <p className="status" role="status">{status}</p>
 
       <ul className="table" aria-label="Players" style={{ listStyle: "none", margin: 0 }}>
         {state?.players.map((p) => {
-          const peek = !p.voted && !state.revealed ? hovers[p.id] : null;
-          const state_ = state.revealed ? (p.vote ? `voted ${p.vote}` : "did not vote") : p.voted ? "has voted" : peek ? "considering a card" : "thinking";
+          const peek = !p.voted && !state.revealed && p.id !== state.you && cues[p.id]?.on ? cues[p.id] : null;
+          const state_ = state.revealed ? (p.vote ? `voted ${p.vote}` : "did not vote") : p.voted ? "has voted" : peek ? "is looking at the cards" : "thinking";
           return (
-            <li key={p.id} className="seat" aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ""}${p.id === state.you ? ", you" : ""}: ${state_}`}>
-              {peek && <div className="card peek" aria-hidden>{label(peek)}</div>}
+            <li key={p.id} className="seat" aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
+              {peek && <div key={peek.slot} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
               {state.revealed && p.vote ? <div key="f" className="card flip" aria-hidden>{label(p.vote)}</div>
                 : p.voted ? <div className="card back" aria-hidden>♠</div>
                 : <div className="slot" aria-hidden>…</div>}
-              <div className="name" aria-hidden>{p.id === state.dealer && <span className="dealer">★ </span>}{p.name}{p.id === state.you && " (you)"}</div>
+              {p.id === state.dealer && <div className="dealer-tag" aria-hidden>★ Dealer</div>}
+              <div className="name" aria-hidden>{p.name}{p.id === state.you && " (you)"}</div>
             </li>
           );
         })}
