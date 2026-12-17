@@ -1,6 +1,7 @@
 {
   "name": "scrum-poker",
   "private": true,
+  "license": "WTFPL",
   "type": "module",
   "scripts": {
     "dev": "vp dev",
