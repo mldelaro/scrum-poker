@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "source": {},
+  "resolved": {
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "RoomCodeWs",
+          "class_name": "RoomCodeWs"
+        },
+        {
+          "name": "REGISTRY",
+          "class_name": "RegistryDurableObject"
+        },
+        {
+          "name": "PitbossWs",
+          "class_name": "PitbossWs"
+        }
+      ]
+    },
+    "migrations": [
+      {
+        "tag": "void-ws-v1",
+        "new_sqlite_classes": [
+          "RoomCodeWs"
+        ]
+      },
+      {
+        "tag": "void-durable-registry-v1",
+        "new_sqlite_classes": [
+          "RegistryDurableObject"
+        ]
+      },
+      {
+        "tag": "void-ws-v1-2",
+        "new_sqlite_classes": [
+          "PitbossWs"
+        ]
+      }
+    ]
+  },
+  "text": "{\n  \"durable_objects\": {\n    \"bindings\": [\n      {\n        \"name\": \"RoomCodeWs\",\n        \"class_name\": \"RoomCodeWs\"\n      },\n      {\n        \"name\": \"REGISTRY\",\n        \"class_name\": \"RegistryDurableObject\"\n      },\n      {\n        \"name\": \"PitbossWs\",\n        \"class_name\": \"PitbossWs\"\n      }\n    ]\n  },\n  \"migrations\": [\n    {\n      \"tag\": \"void-ws-v1\",\n      \"new_sqlite_classes\": [\n        \"RoomCodeWs\"\n      ]\n    },\n    {\n      \"tag\": \"void-durable-registry-v1\",\n      \"new_sqlite_classes\": [\n        \"RegistryDurableObject\"\n      ]\n    },\n    {\n      \"tag\": \"void-ws-v1-2\",\n      \"new_sqlite_classes\": [\n        \"PitbossWs\"\n      ]\n    }\n  ]\n}\n"
+}

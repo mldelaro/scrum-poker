@@ -5,6 +5,8 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "types": [
@@ -24,6 +26,9 @@
     "middleware",
     "crons",
     "queues"
+  ],
+  "exclude": [
+    "src/**/*.test.ts"
   ],
   "files": [
     "./.void/routes.d.ts"

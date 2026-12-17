@@ -1,0 +1,410 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { connect } from "void/ws";
+import { DECK, groupRows, MAX_ROUNDS, handCards, HIDDEN, inferno, REACTIONS, type Card } from "../../src/room";
+import { DisplayName, loadName } from "../../src/DisplayName";
+import "../../src/style.css";
+
+type Player = { id: string; name: string; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
+type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; history: { round: number; majority: Card[] }[]; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
+type Socket = ReturnType<typeof connect<"/room/:code">>;
+
+const label = (c: Card) => (c === "coffee" ? "☕" : c);
+const NOTES = { join: "joined", leave: "left", dealer: "is now the dealer" };
+const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code.", rounds: `Round limit reached (${MAX_ROUNDS}). Start a new room.` };
+const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 0/34/55/110 fan out from "?"
+
+export default function Room() {
+  const [code, setCode] = useState("");
+  const [name, setName] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [state, setState] = useState<State | null>(null);
+  const [cues, setCues] = useState<Record<string, { on: boolean; slot: number; seq: number }>>({}); // value-less: where the marker sits means nothing
+  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const [error, setError] = useState("");
+  const [mine, setMine] = useState<Card | null>(null);
+  const [copied, setCopied] = useState<"Code" | "Room Link" | null>(null);
+  const [eye, setEye] = useState<"players" | "watchers" | null>(null); // header popover open now (one at a time)
+  const [hist, setHist] = useState(false); // past-rounds dropdown
+  const histBox = useRef<HTMLSpanElement>(null);
+  const eyeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [spec, setSpec] = useState(false); // spectator: watches only
+  const [reacts, setReacts] = useState<Record<string, { emoji: string; seq: number }>>({});
+  const [blaze, setBlaze] = useState({ k: 0, on: false });
+  const sock = useRef<Socket | null>(null);
+  const lastHover = useRef(0);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [drag, setDrag] = useState<{ card: Card; dx: number; dy: number; over: boolean } | null>(null);
+  const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const dropped = useRef(false);
+  const round = useRef(0);
+  const [settled, setSettled] = useState(0); // round whose deal-in has finished: cards that return later must not fly in from the deck
+  const left = useRef(false);
+  const cur = useRef({ name: "", anon: false }); // what a (re)join announces
+  type Box = { x: number; y: number; w: number; h: number; el: Element };
+  const rects = useRef(new Map<string, Box>());
+  const snap = useRef(new Map<string, Box & { t: number }>()); // where a card was the instant it was picked (a drag drop point, or an open fan)
+  const lastRound = useRef(0);
+  const prevVoted = useRef(false);
+
+  // FLIP, one physical copy: a card is [data-card] (hand button, own seat, own value row) or [data-pid] (others' rows). A [data-card] element that mounted
+  // somewhere new starts at the old spot (from the pick snapshot if fresh) and transitions to its place; [data-slot] hand slots slide when a gap opens or closes.
+  // shortcut: a move interrupted mid-flight restarts from its in-flight position; a 110 row card shakes (animation beats inline transform) so it snaps.
+  useLayoutEffect(() => {
+    const old = lastRound.current === state?.round ? rects.current : new Map<string, Box>(); // a new deal starts from the deck, not from old spots
+    lastRound.current = state?.round ?? 0;
+    const next = new Map<string, Box>();
+    document.querySelectorAll<HTMLElement>("[data-pid],[data-card],[data-slot]").forEach((el) => {
+      const d = el.dataset, key = d.card ? "c" + d.card : d.slot ? "s" + d.slot : d.pid!;
+      if (d.slot && el.getAnimations().some((a) => "animationName" in a)) return; // mid deal-in the rect is the stacked start pose: recording it would FLIP the slot out of the stack on the next render
+      const r = el.getBoundingClientRect(), box = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, el };
+      next.set(key, box);
+      const o = old.get(key), s = snap.current.get(key), fresh = s && Date.now() - s.t < 1500;
+      let from: Box | undefined;
+      if (d.card) { if (!o || o.el !== el) { from = fresh ? s : o; snap.current.delete(key); } }
+      else if (o && (d.slot || d.flip) && (o.x !== box.x || o.y !== box.y)) from = o;
+      if (!from || el.getAnimations().some((a) => "animationName" in a)) return;
+      const sc = d.card ? ` scale(${from.w / box.w}, ${from.h / box.h})` : "";
+      el.style.transition = "none";
+      el.style.transformOrigin = "0 0";
+      el.style.transform = `translate(${from.x - box.x}px, ${from.y - box.y}px)${sc}`;
+      el.getBoundingClientRect();
+      el.style.transition = "transform .45s cubic-bezier(.34,1.2,.64,1)";
+      el.style.transform = "";
+      setTimeout(() => { el.style.transition = ""; el.style.transformOrigin = ""; }, 600);
+    });
+    rects.current = next;
+  });
+
+  useEffect(() => {
+    setCode(location.pathname.split("/").pop()!.toUpperCase());
+    setSpec(new URLSearchParams(location.search).get("role") === "spectator");
+    const n = loadName();
+    const a = new URLSearchParams(location.search).get("anon") === "1" || !n;
+    setName(n);
+    cur.current = { name: n, anon: a };
+  }, []);
+
+  // Two or more 110s on the table: whole play area on fire for ~2.5s, once per false -> true transition.
+  const fire = !!state?.revealed && inferno(state.players.map((p) => p.vote));
+  useEffect(() => {
+    if (!fire) return;
+    setBlaze((b) => ({ k: b.k + 1, on: true }));
+    setTimeout(() => setBlaze((b) => ({ ...b, on: false })), 2500);
+  }, [fire]);
+
+  const dealtRound = state?.phase && state.phase !== "waiting" ? state.round : 0;
+  useEffect(() => {
+    if (!dealtRound) return;
+    const t = setTimeout(() => setSettled(dealtRound), 1600); // after the staggered deal-in ends
+    return () => clearTimeout(t);
+  }, [dealtRound]);
+
+  useEffect(() => {
+    if (!(spec || name) || !code) return;
+    const s = connect("/room/:code", { params: { code } });
+    sock.current = s;
+    const enter = () => { const c = cur.current; s.send(spec ? { type: "watch", ...(c.anon || !c.name ? {} : { name: c.name }) } : { type: "join", name: c.name }); };
+    s.on("open", enter);
+    s.on("message", (m) => {
+      if (m.type === "state") {
+        const st = m as unknown as State;
+        setState(st);
+        if (st.revealed || st.round !== round.current) setCues({});
+        const v = !!st.players.find((p) => p.id === st.you)?.voted;
+        if (st.round !== round.current || (prevVoted.current && !v)) setMine(null); // new deal or "clear": the card goes home
+        prevVoted.current = v;
+        round.current = st.round;
+      } else if (m.type === "hover") setCues((c) => {
+        const prev = c[m.playerId]?.slot ?? -1;
+        let slot = prev;
+        if (m.on) while (slot === prev) slot = Math.floor(Math.random() * 5); // always a different slot than the last move, even across an off/on batch
+        if (m.on) setTimeout(() => setCues((x) => (x[m.playerId]?.seq === m.seq ? { ...x, [m.playerId]: { ...x[m.playerId], on: false } } : x)), 20000); // marker expires 20s after that player's last hover event
+        return { ...c, [m.playerId]: { on: m.on, slot: m.on ? slot : Math.max(prev, 0), seq: m.seq } };
+      });
+      else if (m.type === "react") {
+        setReacts((r) => ({ ...r, [m.playerId]: { emoji: m.emoji, seq: m.seq } }));
+        setTimeout(() => setReacts((r) => (r[m.playerId]?.seq === m.seq ? Object.fromEntries(Object.entries(r).filter(([k]) => k !== m.playerId)) : r)), 3000);
+      } else if (m.type === "note") {
+        const t = { id: Math.random(), text: `${m.name} ${NOTES[m.kind]}` };
+        setToasts((x) => [...x.slice(-3), t]);
+        setTimeout(() => setToasts((x) => x.filter((y) => y.id !== t.id)), 3000);
+      } else if (m.type === "closed") {
+        left.current = true; // no rejoin: the room is gone
+        s.close();
+        location.assign(`/?closed=${m.reason}`);
+      } else if (m.type === "error") {
+        if (left.current) return;
+        if (m.code === "rejoin") enter();
+        else { setError(ERRORS[m.code]); setTimeout(() => setError(""), 4000); }
+      }
+    });
+    return () => s.close();
+  }, [name, code, spec]);
+
+  // Trailing-edge send: a card-to-card move cancels the pending "off", so others get one card->card change (new seq),
+  // and a hover inside the ~100ms window is delayed, not dropped. Server also enforces ~10/s.
+  const hover = (card: Card | null) => {
+    clearTimeout(hoverTimer.current);
+    const wait = card ? Math.max(0, 100 - (Date.now() - lastHover.current)) : 60;
+    hoverTimer.current = setTimeout(() => { lastHover.current = Date.now(); sock.current?.send({ type: "hover", card }); }, wait);
+  };
+  const pick = (card: Card, src?: Element) => {
+    const el = src ?? document.querySelector(`[data-card="${card}"]`);
+    if (el) { const r = el.getBoundingClientRect(); snap.current.set("c" + card, { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, el, t: Date.now() }); }
+    clearTimeout(hoverTimer.current); lastHover.current = 0; // the server ends our hover on vote; a pending "off"/"on" must not fire after it
+    setMine(card); sock.current?.send({ type: "vote", card });
+  };
+  // Drop target: before reveal, your own seat (plays the dragged card); after reveal, any row (plays that row's value).
+  const dropCard = (x: number, y: number, card: Card): Card | null => {
+    if (state?.revealed) return (document.elementsFromPoint(x, y).find((e) => (e as HTMLElement).dataset.row) as HTMLElement | undefined)?.dataset.row as Card ?? null;
+    const r = document.querySelector(".seat.own")?.getBoundingClientRect();
+    return r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom ? card : null;
+  };
+  const onDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    press.current = { x: e.clientX, y: e.clientY, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: React.PointerEvent<HTMLButtonElement>, card: Card) => {
+    const p = press.current;
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    if (!p.moved && Math.hypot(dx, dy) < 6) return;
+    p.moved = true;
+    setDrag({ card, dx, dy, over: !!dropCard(e.clientX, e.clientY, card) });
+  };
+  const onUp = (e: React.PointerEvent<HTMLButtonElement>, card: Card) => {
+    const p = press.current;
+    press.current = null;
+    if (!p?.moved) return; // plain click: onClick handles it
+    dropped.current = true; // swallow the click that follows a drag
+    setTimeout(() => (dropped.current = false));
+    const to = e.type === "pointerup" ? dropCard(e.clientX, e.clientY, card) : null;
+    if (to) pick(to, e.currentTarget); // the drop point is the card's "before"
+    setDrag(null); // anywhere else: the CSS transition springs it back to its hand spot
+  };
+  // Server removes us at once on "leave"; the short delay lets the message flush before navigating home. Name stays in localStorage.
+  const leave = () => {
+    left.current = true;
+    sock.current?.send({ type: "leave" });
+    setState(null);
+    setTimeout(() => location.assign("/"), 250);
+  };
+  // Copies the room code or the invite link. Fallback for no/blocked Clipboard API: select a hidden input and execCommand.
+  const copy = async (what: "Code" | "Room Link") => {
+    const url = what === "Code" ? code : `${location.origin}/r/${code}`;
+    let ok = false;
+    try { await navigator.clipboard.writeText(url); ok = true; } catch {
+      const i = document.createElement("input");
+      i.value = url; i.setAttribute("readonly", ""); i.style.cssText = "position:fixed;left:-9999px;opacity:0";
+      document.body.appendChild(i); i.select();
+      try { ok = document.execCommand("copy"); } catch { /* stays false */ }
+      i.remove();
+    }
+    if (ok) { setCopied(what); clearTimeout(copyTimer.current); copyTimer.current = setTimeout(() => setCopied(null), 1500); }
+  };
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Popover: hover or click opens; Escape, outside click, or leaving (after a short delay, so the pointer can cross the gap) closes.
+  const eyeOpen = (k: "players" | "watchers") => { clearTimeout(eyeTimer.current); setEye(k); };
+  const eyeShut = (k: "players" | "watchers") => { clearTimeout(eyeTimer.current); eyeTimer.current = setTimeout(() => setEye((c) => (c === k ? null : c)), 200); };
+  useEffect(() => {
+    if (!eye) return;
+    const out = (e: PointerEvent) => { if (!(e.target as Element).closest(`[data-pop="${eye}"]`)) setEye(null); };
+    document.addEventListener("pointerdown", out);
+    return () => document.removeEventListener("pointerdown", out);
+  }, [eye]);
+
+  useEffect(() => {
+    if (!hist) return;
+    const out = (e: PointerEvent) => { if (!histBox.current?.contains(e.target as Node)) setHist(false); };
+    document.addEventListener("pointerdown", out);
+    return () => document.removeEventListener("pointerdown", out);
+  }, [hist]);
+
+  if (name === null) return null;
+  if (!name && !spec) {
+    return (
+      <main>
+        <h1>Room <span>{code}</span></h1>
+        <form className="panel row" onSubmit={(e) => { e.preventDefault(); const n = draft.trim().slice(0, 24); if (n) { localStorage.setItem("poker-name", n); cur.current = { name: n, anon: false }; setName(n); } }}>
+          <DisplayName value={draft} onChange={setDraft} autoFocus />
+          <button>Take a seat</button>
+        </form>
+      </main>
+    );
+  }
+
+  const isDealer = !spec && state?.dealer === state?.you;
+  const voted = state?.players.filter((p) => p.voted).length ?? 0;
+  const total = state?.players.length ?? 0;
+  const me = state?.players.find((p) => p.id === state.you);
+  const own = spec ? null : state?.phase === "voting" ? mine : state?.phase === "revealed" ? me?.vote ?? null : null; // the local card that left the hand
+  const inHand = handCards(own);
+  const picked = state?.revealed ? me?.vote ?? null : mine; // after reveal the server's value is the truth
+  const grouped = state?.revealed ? groupRows(state.players.map((p) => ({ id: p.id, vote: p.vote }))) : null;
+  const onBreak = state?.revealed ? state.players.filter((p) => p.vote === "coffee") : [];
+  const bubble = (id: string) => reacts[id] && <span key={reacts[id].seq} className={`bubble${state?.players.find((p) => p.id === id)?.voted ? " shake" : ""}`} aria-hidden>{reacts[id].emoji}</span>;
+  // Alternating keyframe name restarts the wiggle on every reaction without remounting the card.
+  const wig = (id: string) => (reacts[id] && state?.players.find((p) => p.id === id)?.voted ? `wig${reacts[id].seq % 2}` : "");
+  const tip = !state ? "Connecting…"
+    : spec ? { waiting: "Waiting for the dealer to deal", voting: `${voted}/${total} cards played`, revealed: "Cards are face up" }[state.phase]
+    : state.phase === "waiting" ? (isDealer ? "Deal when you're ready" : "Waiting for the dealer to deal")
+    : state.revealed ? "Cards are face up. Move to the majority or keep your pick" + (isDealer ? ". Deal the next round when ready" : "")
+    : (me?.voted ? "Card played. You can change it until the reveal" : "Pick a card (drag it to your seat or click it)") + (isDealer ? `. Reveal when everyone's in (${voted}/${total} played)` : "");
+
+  const cardBtn = (c: Card) => (
+    <button key={c} data-card={c} aria-pressed={picked === c} aria-label={c === "coffee" ? "Coffee break" : c === "?" ? "Card ?, more cards behind it" : `Card ${c}`} style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)` } : undefined}
+      onPointerEnter={() => hover(c)} onFocus={() => hover(c)} onPointerLeave={() => hover(null)} onBlur={() => hover(null)}
+      className={`card${drag?.card === c ? " dragging" : ""}`}
+      onPointerDown={onDown} onPointerMove={(e) => onMove(e, c)} onPointerUp={(e) => onUp(e, c)} onPointerCancel={(e) => onUp(e, c)}
+      onClick={() => !dropped.current && pick(c)}>{label(c)}</button>
+  );
+
+  return (
+    <main>
+      <h1>Scrum <span>Poker</span></h1>
+      <div className="panel row bar">
+        <span className="chip">
+          <span className="code">{code}</span>
+          <button onClick={() => copy("Code")} aria-label="Copy room code"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="12" height="12" /><path d="M5 15V5a1 1 0 0 1 1-1h10" /></svg></button>
+          <button onClick={() => copy("Room Link")} aria-label="Copy room link"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4" /></svg></button>
+          {copied && <b className="copied" aria-hidden>Copied {copied}</b>}
+        </span>
+        <span className="sr-only" role="status" aria-live="polite">{copied ? `Copied ${copied}` : ""}</span>
+        {state && ([
+          { k: "players" as const, icon: "♠", label: `${state.players.length} ${state.players.length === 1 ? "player" : "players"}, show list`, title: "Players", list: state.players.map((x) => ({ id: x.id, name: x.name as string | null, dealer: x.id === state.dealer })) },
+          ...(state.spectators.length ? [{ k: "watchers" as const, icon: "👁", label: `${state.spectators.length} watching`, title: "Watching", list: state.spectators.map((x) => ({ id: x.id, name: x.name, dealer: false })) }] : []),
+        ]).map((g) => (
+          <span key={g.k} className="eye" data-pop={g.k} onPointerEnter={(e) => e.pointerType === "mouse" && eyeOpen(g.k)} onPointerLeave={(e) => e.pointerType === "mouse" && eyeShut(g.k)}
+            onKeyDown={(e) => { if (e.key === "Escape" && eye === g.k) { setEye(null); e.currentTarget.querySelector("button")?.focus(); } }}>
+            <button className="pill" aria-expanded={eye === g.k} aria-controls={g.k} aria-label={g.label} onClick={() => (eye === g.k ? setEye(null) : eyeOpen(g.k))}>
+              <span aria-hidden>{g.icon} {g.list.length}</span>
+            </button>
+            {eye === g.k && (
+              <div id={g.k} className="pop" role="group" aria-label={g.title}>
+                <ul>{g.list.map((x) => <li key={x.id} className={x.name ? "" : "anon"}>{x.name ?? "Anonymous"}{x.dealer && <b className="dtag"> Dealer</b>}{x.id === state.you ? " (you)" : ""}</li>)}</ul>
+              </div>
+            )}
+          </span>
+        ))}
+        <button className="alt leave" onClick={leave}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M9 4H4v16h5M16 8l4 4-4 4M20 12H9" /></svg> Leave</button>
+      </div>
+      {error && <p role="alert" className="panel">{error}</p>}
+      {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
+      {state && (
+        <p className="strip" role="status" aria-live="polite">
+          {spec ? <b>Round {state.round}</b> : (
+            <span className="eye" ref={histBox} onKeyDown={(e) => { if (e.key === "Escape" && hist) { setHist(false); histBox.current?.querySelector("button")?.focus(); } }}>
+              <button className="pill round" aria-expanded={hist} aria-controls="history" onClick={() => setHist(!hist)}>Round {state.round} ▾</button>
+              {hist && (
+                <div id="history" className="pop" role="group" aria-label="Finished rounds">
+                  {state.history.length ? <ul>{[...state.history].reverse().map((h) => <li key={h.round}>Round {h.round} · {h.majority.length ? (h.majority.length > 1 ? "Tied " : "") + h.majority.map(label).join("/") : "--"}</li>)}</ul> : "No finished rounds yet"}
+                </div>
+              )}
+            </span>
+          )}
+          <span>{state.phase === "waiting" ? "Waiting for the dealer to deal"
+            : state.phase === "voting" ? `${voted}/${total} voted${total > 0 && voted === total ? " · Waiting for the dealer to reveal" : ""}`
+            : `Revealed${state.stats?.average != null ? ` · avg ${state.stats.average}` : ""}${grouped?.consensus ? " · Consensus!" : ""}`}</span>
+        </p>
+      )}
+      {blaze.on && <div key={blaze.k} className="blaze" aria-hidden />}
+
+      {grouped && state ? (
+        <ul className="rows" aria-label="Revealed cards by value" style={{ listStyle: "none", margin: 0 }}>
+          {grouped.rows.map((r) => (
+            <li key={r.card} data-row={r.card} className={`vrow${r.majority ? " major" : ""}${r.tied ? " tied" : ""}${r.outlier ? " outlier" : ""}${drag ? " target" : ""}`}
+              aria-label={`${r.card}: ${r.ids.length} ${r.ids.length === 1 ? "player" : "players"}${r.tied ? ", tied" : r.majority ? ", majority" : ""}${r.outlier ? ", outlier" : ""}`}>
+              <div className="rhead" aria-hidden>
+                <b>{label(r.card)}</b><span>×{r.ids.length}</span>
+                {r.majority && !grouped.consensus && (r.tied ? <em className="tag tie">⚖ Tied</em> : <em className="tag">★ Majority</em>)}
+                {r.outlier && <em className="tag out">⚠ Outlier</em>}
+              </div>
+              <div className="rcards">
+                {r.ids.map((id) => {
+                  const p = state.players.find((x) => x.id === id)!;
+                  return (
+                    <div key={id} {...(id === state.you && own ? {} : { "data-pid": id, "data-flip": "1" })} className={`rcard${id === state.you ? " own" : ""}${r.card === "110" ? " fire" : ""}`}>
+                      <div className={wig(id)}>{r.card === "110" && <div className="embers" aria-hidden><i /><i /><i /><i /><i /></div>}<div className="card" {...(id === state.you && own ? { "data-card": r.card } : {})} aria-hidden>{label(r.card)}</div></div>
+                      {bubble(id)}
+                      <div className="name">{p.name}{id === state.you ? " (you)" : ""}{id === state.dealer ? " ★" : ""}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </li>
+          ))}
+          {state.players.some((p) => !p.vote) && <li className="vrow none"><div className="rhead"><b>No card</b></div><div className="name">{state.players.filter((p) => !p.vote).map((p) => <span key={p.id} className="nm">{p.name}{bubble(p.id)}</span>)}</div></li>}
+        </ul>
+      ) : (
+      <ul className="table" aria-label="Players" style={{ listStyle: "none", margin: 0 }}>
+        {state?.players.map((p) => {
+          const peek = p.id !== state.you && cues[p.id]?.on ? cues[p.id] : null;
+          const v = p.id === state.you ? own : null, coffee = v ? v === "coffee" : p.coffee; // own card known locally; others only via the server
+          const state_ = coffee ? "is on a coffee break" : p.voted || v ? "has voted" : peek ? "is looking at the cards" : "thinking";
+          return (
+            <li key={p.id} className={`seat${p.id === state.you ? " own" : ""}${p.id === state.you && drag?.over ? " drop" : drag && p.id === state.you ? " target" : ""}`} aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
+              {peek && <div key={peek.seq} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
+              {/* coffee is the one pick shown face-up before the reveal */}
+              {coffee ? <div className={wig(p.id)}><div key={v ?? p.voteSeq} data-card={v ?? undefined} className="card" aria-hidden>☕</div></div>
+                : v ? <div className={wig(p.id)}><div key={v} data-card={v} role="img" aria-label={`Your card: ${label(v)}`} className="card back mine">♠<b className="pip" aria-hidden>{label(v)}</b></div></div>
+                : p.voted ? <div className={wig(p.id)}><div key={p.voteSeq} data-pid={p.id} className="card back" aria-hidden>♠</div></div>
+                : <div className="slot" aria-hidden>…</div>}
+              {bubble(p.id)}
+              {p.id === state.dealer && <div className="dealer-tag" aria-hidden>★ Dealer</div>}
+              <div className="name" aria-hidden>{p.name}</div>
+              {p.id === state.you && <div className="you-tag" aria-hidden>▲ You</div>}
+            </li>
+          );
+        })}
+      </ul>
+      )}
+
+      {state?.revealed && (
+        <div className="score" aria-live="polite">
+          {state.stats?.average != null && <><span>Average</span><b>{state.stats.average}</b></>}
+          {grouped?.consensus && <span className="banner">Consensus!</span>}
+          {onBreak.length > 0 && <p>☕ {onBreak.length} on a coffee break [{onBreak.map((p, i) => <span key={p.id} className="nm" style={{ marginRight: 0 }}>{i ? ", " : ""}{p.name}{bubble(p.id)}</span>)}]</p>}
+        </div>
+      )}
+
+      {spec ? null : state && state.phase !== "waiting" ? (
+        <div key={state.round} className={`hand${settled === state.round ? " settled" : ""}`} role="group" aria-label="Your cards">
+          {BASE.map((c) => (
+            <div key={c} data-slot={c} className={`hand-deal${c === "?" ? " q" : ""}${drag?.card === c || (c === "?" && drag && HIDDEN.includes(drag.card)) ? " up" : ""}`} style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>
+              <div className="hand-idle" style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>{inHand.includes(c) ? cardBtn(c) : <div className="slot" aria-hidden>{label(c)}</div>}</div>
+              {c === "?" && (
+                // Hidden cards: hover or focus on "?" opens the fan; focus inside keeps it open. Never animated on hover (transition only).
+                <div className={`fan${drag && HIDDEN.includes(drag.card) ? " open" : ""}`}>{HIDDEN.map((h) => <div key={h}>{inHand.includes(h) ? cardBtn(h) : <div className="slot" aria-hidden>{label(h)}</div>}</div>)}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : state && (
+        // Stacked deck; hover or focus fans it out to preview the faces (not selectable).
+        <div key={`${state.round}-${state.phase}`} className="deck" tabIndex={0} role="group" aria-label={`Deck of ${DECK.length} cards: ${DECK.map(label).join(", ")}. Not dealt yet.`}>
+          {DECK.map((c, i) => <div key={c} className="dc" style={{ "--i": i } as React.CSSProperties} aria-hidden><div className="dc-face" style={{ "--i": i } as React.CSSProperties}><span>{label(c)}</span></div></div>)}
+        </div>
+      )}
+
+      {isDealer && state && (
+        <div className="row" style={{ justifyContent: "center", marginBottom: 14 }}>
+          {state.phase === "voting" ? <button disabled={voted === 0} onClick={() => sock.current?.send({ type: "reveal" })}>Reveal</button>
+            : <button className="deal" disabled={state.round >= MAX_ROUNDS && state.phase === "revealed"} onClick={() => sock.current?.send({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
+          {state.phase === "revealed" && state.round >= MAX_ROUNDS && <b role="status">{ERRORS.rounds}</b>}
+          {state.phase === "voting" && <button className="danger" onClick={() => sock.current?.send({ type: "clear" })}>Clear all picks</button>}
+        </div>
+      )}
+      {state && !spec && (
+        <div className="row reacts" role="group" aria-label="Send a reaction" style={{ justifyContent: "center", marginBottom: 14 }}>
+          {REACTIONS.map((e) => <button key={e} className="alt react" aria-label={`React ${e}`} onClick={() => sock.current?.send({ type: "react", emoji: e })}>{e}</button>)}
+        </div>
+      )}
+
+      <p className="status tip" role="status" aria-live="polite">{tip}</p>
+
+      <div className="toasts" aria-hidden>{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
+      <div className="sr-only" style={{ position: "absolute", left: -9999 }} role="status">{toasts.at(-1)?.text}</div>
+    </main>
+  );
+}

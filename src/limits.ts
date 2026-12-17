@@ -1,0 +1,20 @@
+// Every hard limit in one place. All stored state is bounded by these (count, size, age).
+const H = 3600_000, D = 24 * H;
+export const MAX_ROOMS = 30; // live rooms, enforced atomically in the registry at room creation
+export const MAX_PLAYERS = 20; // one room object broadcasts full state to every socket on each change; 20 matches the table layout
+export const MAX_SPECTATORS = 30;
+export const MAX_SOCKETS = 60; // players + spectators + pending (not yet joined) per room
+export const MAX_ROUNDS = 200; // rounds per room; history is at most this many entries
+export const MAX_ROOM_BYTES = 32_768; // persisted room JSON (20 players + 30 spectators is ~12 KB)
+export const TTL_MS = 7 * D; // every stored record: hard max age from creation
+export const IDLE_MS = 2 * D; // a room with no client message/join/leave this long is deleted
+export const RESERVE_MS = 10 * 60_000; // a reserved room that never got a player frees its slot after this
+export const GRACE_MS = 30_000; // a room whose last player's socket closed (no Leave) is kept this long so a refresh/reconnect finds it
+export const SWEEP_MS = H; // registry alarm cadence while anything is stored
+export const TOUCH_MS = 60_000; // persist/report room activity at most this often
+export const MAX_REGISTRY_ROOMS = 2 * MAX_ROOMS; // entries kept (live + expired awaiting sweep); oldest evicted beyond this
+export const MAX_TRY_KEYS = 200; // pit boss attempt records (one per client IP), oldest evicted
+export const MAX_TRIES = 5; // pit boss password attempts per window per IP
+export const TRY_WINDOW_MS = 60_000;
+export const MAX_KEY_LEN = 64; // longest stored IP/key string
+export const MAX_BUCKETS = 200; // in-memory per-connection rate limiters
