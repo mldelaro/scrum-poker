@@ -131,10 +131,12 @@ export function groupRows(allVotes: { id: string; vote: Card | null }[]) {
   });
   const max = Math.max(0, ...rows.map((r) => r.ids.length));
   const anchors = rows.filter((r) => r.ids.length === max && isNum(r.card)).map((r) => DECK.indexOf(r.card));
+  const tied = rows.filter((r) => r.ids.length === max).length > 1;
   return {
     rows: rows.map((r) => ({
       ...r,
       majority: r.ids.length === max,
+      tied: tied && r.ids.length === max,
       outlier: isNum(r.card) && anchors.length > 0 && anchors.every((a) => Math.abs(a - DECK.indexOf(r.card)) > 1),
     })),
     consensus: rows.length === 1 && rows[0].ids.length > 1,

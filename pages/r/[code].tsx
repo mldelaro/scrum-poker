@@ -87,7 +87,7 @@ export default function Room() {
         // Others' picks: a quiet cue whenever a voteSeq goes up (not on the first state; a clear leaves voted false).
         for (const p of st.players) {
           const prev = seqs.current.get(p.id);
-          if (prev !== undefined && p.voteSeq > prev && p.voted && p.id !== st.you) click(0.22);
+          if (prev !== undefined && p.voteSeq > prev && p.voted && p.id !== st.you) click(0.33);
           seqs.current.set(p.id, p.voteSeq);
         }
         setState(st);
@@ -218,11 +218,11 @@ export default function Room() {
       {grouped && state ? (
         <ul className="rows" aria-label="Revealed cards by value" style={{ listStyle: "none", margin: 0 }}>
           {grouped.rows.map((r) => (
-            <li key={r.card} data-row={r.card} className={`vrow${r.majority ? " major" : ""}${r.outlier ? " outlier" : ""}${drag ? " target" : ""}`}
-              aria-label={`${r.card}: ${r.ids.length} ${r.ids.length === 1 ? "player" : "players"}${r.majority ? ", majority" : ""}${r.outlier ? ", outlier" : ""}`}>
+            <li key={r.card} data-row={r.card} className={`vrow${r.majority ? " major" : ""}${r.tied ? " tied" : ""}${r.outlier ? " outlier" : ""}${drag ? " target" : ""}`}
+              aria-label={`${r.card}: ${r.ids.length} ${r.ids.length === 1 ? "player" : "players"}${r.tied ? ", tied" : r.majority ? ", majority" : ""}${r.outlier ? ", outlier" : ""}`}>
               <div className="rhead" aria-hidden>
                 <b>{label(r.card)}</b><span>×{r.ids.length}</span>
-                {r.majority && !grouped.consensus && <em className="tag">★ Majority</em>}
+                {r.majority && !grouped.consensus && (r.tied ? <em className="tag tie">⚖ Tied</em> : <em className="tag">★ Majority</em>)}
                 {r.outlier && <em className="tag out">⚠ Outlier</em>}
               </div>
               <div className="rcards">
@@ -230,7 +230,7 @@ export default function Room() {
                   const p = state.players.find((x) => x.id === id)!;
                   return (
                     <div key={id} data-pid={id} data-flip="1" className={`rcard${id === state.you ? " own" : ""}${r.card === "110" ? " fire" : ""}`}>
-                      <div className={wig(id)}><div className="card" aria-hidden>{label(r.card)}</div></div>
+                      <div className={wig(id)}>{r.card === "110" && <div className="embers" aria-hidden><i /><i /><i /><i /><i /></div>}<div className="card" aria-hidden>{label(r.card)}</div></div>
                       {bubble(id)}
                       <div className="name">{p.name}{id === state.you ? " (you)" : ""}{id === state.dealer ? " ★" : ""}</div>
                     </div>

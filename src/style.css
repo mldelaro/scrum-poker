@@ -49,6 +49,8 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .rhead b { font-size:2rem; min-width:2.2ch; text-align:center; color:var(--gold); text-shadow:3px 3px 0 #000; }
 .tag { font-style:normal; font-weight:900; font-size:.75rem; text-transform:uppercase; padding:1px 8px; background:var(--gold); color:var(--ink); border:2px solid #000; }
 .tag.out { background:#ff6b6b; }
+.tag.tie { background:#7fd6ff; }
+.vrow.tied { border:3px double #7fd6ff; background:#7fd6ff1f; box-shadow:0 0 18px 2px #7fd6ffaa, 4px 4px 0 #000; }
 .rcards { display:flex; flex-wrap:wrap; gap:12px; }
 .rcard { width:78px; text-align:center; transition:transform .5s cubic-bezier(.34,1.2,.64,1); }
 .rcard .card { width:56px; height:78px; font-size:1.5rem; }
@@ -111,11 +113,23 @@ a.btn { display:inline-block; text-decoration:none; }
 .hand-deal.q .fan { position:absolute; bottom:100%; right:0; display:flex; gap:8px; padding-bottom:16px; opacity:0; visibility:hidden; transform:translateY(12px) scale(.85); transform-origin:100% 100%; transition:transform .2s, opacity .2s, visibility 0s .2s; }
 .hand-deal.q:hover .fan, .hand-deal.q:focus-within .fan, .hand-deal.q .fan.open { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
 
-/* 110: flames behind the card and its row slot. */
-.rcard.fire::before { content:""; position:absolute; left:-10px; right:-10px; bottom:18px; height:96px; pointer-events:none; filter:blur(2px); transform-origin:50% 100%;
+/* 110: layered flames (2 flickering layers + glow pulse + embers), card shake. Only transform/opacity animate. Reduced motion: the global rule stops animation, leaving the static glow. */
+.rcard.fire { position:relative; }
+.rcard.fire::before, .rcard.fire::after { content:""; position:absolute; bottom:18px; pointer-events:none; transform-origin:50% 100%; filter:blur(2px); }
+.rcard.fire::before { left:-12px; right:-12px; height:104px;
   background: radial-gradient(ellipse at 50% 100%, #ffd23f 0 25%, #ff7b00 45%, #ff2d00 65%, transparent 72%); animation: flame .45s ease-in-out infinite alternate; }
+.rcard.fire::after { left:6px; right:6px; height:128px; opacity:.85;
+  background: radial-gradient(ellipse at 50% 100%, #fff3b0 0 20%, #ffb300 42%, #ff4d00aa 62%, transparent 72%); animation: flame2 .31s ease-in-out infinite alternate; }
 .rcard.fire > * { position:relative; }
-.rcard.fire .card { box-shadow:0 0 18px 4px #ff7b00, 4px 4px 0 #000; }
+.rcard.fire .card { box-shadow:0 0 18px 4px #ff7b00, 4px 4px 0 #000; animation: shake .18s linear infinite; }
+.embers::before { content:""; position:absolute; left:-8px; right:-8px; top:-30px; height:100px; border-radius:50%; pointer-events:none; background:radial-gradient(circle, #ff7b00cc, transparent 70%); animation: heat .8s ease-in-out infinite alternate; }
+.embers { position:absolute; left:0; right:0; bottom:40px; height:0; pointer-events:none; }
+.embers i { position:absolute; bottom:0; width:5px; height:5px; background:#ffd23f; border-radius:50%; box-shadow:0 0 6px 2px #ff7b00; opacity:0; animation: ember 1.4s ease-out infinite; }
+.embers i:nth-child(1) { left:12%; animation-delay:0s; --dx:-8px; }
+.embers i:nth-child(2) { left:34%; animation-delay:.35s; --dx:10px; }
+.embers i:nth-child(3) { left:55%; animation-delay:.7s; --dx:-12px; }
+.embers i:nth-child(4) { left:74%; animation-delay:.2s; --dx:6px; }
+.embers i:nth-child(5) { left:88%; animation-delay:1s; --dx:-6px; }
 /* Two or more 110s: the whole play area burns for ~2.5s, then fades. Without animation (reduced motion) it is a static tint until removed. */
 .blaze { position:fixed; inset:0; z-index:50; pointer-events:none; opacity:.45;
   background: radial-gradient(ellipse at 50% 110%, #ffd23f 0, #ff7b00 30%, #ff2d00aa 55%, transparent 80%), linear-gradient(to top, #ff2d00aa, transparent 70%);
@@ -125,6 +139,10 @@ a.btn { display:inline-block; text-decoration:none; }
 @keyframes wigA { 0%,100% { transform:none; } 20% { transform:rotate(-9deg); } 40% { transform:rotate(8deg); } 60% { transform:rotate(-6deg); } 80% { transform:rotate(4deg); } }
 @keyframes wigB { 0%,100% { transform:none; } 20% { transform:rotate(-9deg); } 40% { transform:rotate(8deg); } 60% { transform:rotate(-6deg); } 80% { transform:rotate(4deg); } }
 @keyframes flame { from { transform:scaleY(.85) skewX(-5deg); } to { transform:scaleY(1.15) skewX(5deg); } }
+@keyframes flame2 { from { transform:scaleY(1.1) skewX(6deg) scaleX(.9); } to { transform:scaleY(.8) skewX(-6deg) scaleX(1.1); } }
+@keyframes heat { from { opacity:.5; transform:scale(.95); } to { opacity:1; transform:scale(1.1); } }
+@keyframes shake { 0% { transform:translate(0,0) rotate(0); } 25% { transform:translate(1px,-1px) rotate(-1deg); } 50% { transform:translate(-1px,0) rotate(1deg); } 75% { transform:translate(1px,1px) rotate(-.5deg); } 100% { transform:translate(0,0) rotate(0); } }
+@keyframes ember { 0% { opacity:0; transform:translate(0,0) scale(1); } 15% { opacity:1; } 100% { opacity:0; transform:translate(var(--dx),-110px) scale(.3); } }
 @keyframes blaze { 0% { opacity:0; transform:translateY(25%); } 15% { opacity:.95; transform:none; } 60% { opacity:.8; } 100% { opacity:0; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation:none !important; transition:none !important; }

@@ -9,19 +9,21 @@ export function unlock() {
   try { (ac ??= new AudioContext()).resume(); } catch { /* no Web Audio: stay silent */ }
 }
 
-/** Short snappy click: a noise burst plus a quick pitch drop. Others' picks pass a lower volume. */
+/** Soft card flick: band-passed paper noise (2ms attack, ~70ms decay) plus a quieter low "landing on felt" tap 55ms later. Peak 0.25 at vol 1 (was 0.5 + 0.35 pitch drop); others' picks pass ~0.33. */
 export function click(vol = 1) {
   if (!ac || ac.state !== "running" || isMuted()) return;
-  const t = ac.currentTime, len = Math.floor(ac.sampleRate * 0.05);
-  const buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2;
-  const noise = ac.createBufferSource(), hp = ac.createBiquadFilter(), ng = ac.createGain();
-  noise.buffer = buf; hp.type = "highpass"; hp.frequency.value = 2000;
-  ng.gain.setValueAtTime(0.5 * vol, t);
-  noise.connect(hp).connect(ng).connect(ac.destination);
-  const o = ac.createOscillator(), og = ac.createGain();
-  o.frequency.setValueAtTime(1400, t); o.frequency.exponentialRampToValueAtTime(260, t + 0.05);
-  og.gain.setValueAtTime(0.35 * vol, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
-  o.connect(og).connect(ac.destination);
-  noise.start(t); o.start(t); o.stop(t + 0.06);
+  const a = ac, t = a.currentTime;
+  const tap = (at: number, freq: number, q: number, peak: number, decay: number) => {
+    const len = Math.floor(a.sampleRate * (decay + 0.02)), buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const n = a.createBufferSource(), bp = a.createBiquadFilter(), g = a.createGain();
+    n.buffer = buf; bp.type = "bandpass"; bp.frequency.value = freq; bp.Q.value = q;
+    g.gain.setValueAtTime(0.0001, t + at);
+    g.gain.linearRampToValueAtTime(peak * vol, t + at + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + at + decay);
+    n.connect(bp).connect(g).connect(a.destination);
+    n.start(t + at); n.stop(t + at + decay + 0.02);
+  };
+  tap(0, 1800, 0.9, 0.25, 0.07); // flick
+  tap(0.055, 600, 1.2, 0.12, 0.045); // landing
 }

@@ -80,6 +80,13 @@ assert.deepEqual(g("8", "8", null).rows.map((r) => r.ids.length), [2], "non-vote
 assert.ok(g("8", "8").consensus && !g("8").consensus && !g("8", "5").consensus && !g("?", "?", "?").rows[0].outlier);
 assert.deepEqual(g("1", "1", "13").rows[0].ids, ["p0", "p1"]);
 
+// tied label: only when 2+ rows share the top count
+const tied = (x: ReturnType<typeof g>) => x.rows.filter((r) => r.tied).map((r) => r.card);
+assert.deepEqual(tied(g("5", "5", "8", "3")), [], "single majority is not tied");
+assert.deepEqual(tied(g("5", "5", "8", "8", "21")), ["5", "8"], "tie of 2");
+assert.deepEqual(tied(g("3", "3", "5", "5", "8", "8", "13")), ["3", "5", "8"], "tie of 3");
+assert.ok(g("5", "5", "8", "8").rows.every((r) => r.majority), "tied rows stay majority for outliers");
+
 // hidden cards: 34/55/110 sit between 21 and ?, outliers use the full deck order
 assert.deepEqual(DECK.slice(7, 12), ["21", "34", "55", "110", "?"]);
 assert.deepEqual(flags(g("21", "21", "55", "110")), ["21M", "55O", "110O"]);
