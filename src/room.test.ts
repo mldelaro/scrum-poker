@@ -1,6 +1,6 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { cleanName, deal, hover, join, leave, newRoom, reset, reveal, view, vote } from "./room.ts";
+import { cleanName, deal, hover, join, leave, newRoom, reveal, view, vote } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -20,6 +20,18 @@ join(r, "late", "Late"); // mid-round join is allowed
 assert.equal(r.phase, "voting");
 leave(r, "late");
 assert.ok(vote(r, "b", "5") && vote(r, "c", "5") && vote(r, "a", "8"));
+
+// voteSeq: a re-vote bumps it so others replay the face-down card; it never carries the value
+const seq0 = view(r, "c").players.find((p) => p.id === "b")!.voteSeq;
+assert.ok(vote(r, "b", "5"));
+assert.equal(view(r, "c").players.find((p) => p.id === "b")!.voteSeq, seq0 + 1, "re-vote bumps voteSeq");
+assert.ok(vote(r, "b", "5") && vote(r, "b", "3") && vote(r, "b", "5"));
+assert.ok(view(r, "c").players.every((p) => typeof p.voteSeq === "number") && !/"vote":"/.test(JSON.stringify(view(r, "c"))), "voteSeq is a bare number, no value");
+
+// hover after voting is still accepted and still value-less
+const hv = hover(r, "b", "21")!;
+assert.ok(hv.on && !/21/.test(JSON.stringify(hv)), "hover works after voting");
+assert.equal(hover(r, "b", null)!.on, false);
 
 // hover: others only learn that it moved; no card value or index anywhere in the message or the state
 const h1 = hover(r, "b", "13")!;
@@ -45,14 +57,9 @@ assert.ok(!vote(r, "b", "3") && hover(r, "b", "3") === null, "no voting after re
 assert.ok(!deal(r, "b"), "non-dealer cannot deal");
 assert.ok(deal(r, "a") && r.phase === "voting" && r.round === 2 && r.players.every((p) => !p.vote), "deal clears votes, next round");
 assert.ok(vote(r, "b", "3") && reveal(r, "a") && r.phase === "revealed");
-assert.ok(reset(r, "a") && r.phase === "waiting" && r.round === 3, "reset returns to waiting");
-assert.ok(deal(r, "a") && reset(r, "a"));
-
-assert.ok(!reset(r, "b"));
+assert.ok(deal(r, "a") && r.round === 3);
 leave(r, "a");
 assert.equal(r.dealer, "b", "dealer handoff");
-assert.ok(reset(r, "b"));
-assert.ok(r.players.every((p) => p.vote === null) && r.phase === "waiting" && r.round === 5);
 
 for (let i = 0; i < 30; i++) join(r, "x" + i, "P");
 assert.equal(r.players.length, 20, "player cap");

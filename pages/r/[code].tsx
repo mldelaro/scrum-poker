@@ -3,7 +3,7 @@ import { connect } from "void/ws";
 import { DECK, type Card } from "../../src/room";
 import "../../src/style.css";
 
-type Player = { id: string; name: string; voted: boolean; vote: Card | null };
+type Player = { id: string; name: string; voted: boolean; voteSeq: number; vote: Card | null };
 type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
@@ -124,10 +124,13 @@ export default function Room() {
   }
 
   const isDealer = state?.dealer === state?.you;
-  const dealer = state?.players.find((p) => p.id === state.dealer);
   const voted = state?.players.filter((p) => p.voted).length ?? 0;
   const total = state?.players.length ?? 0;
-  const status = !state ? "Connecting…" : state.phase === "waiting" ? (isDealer ? `Waiting for players… ${total} here. Deal when everyone has arrived.` : `Waiting for ${dealer?.name ?? "the dealer"} to deal. ${total} here.`) : state.revealed ? "Cards revealed." : isDealer ? `${voted} of ${total} voted.` : `Waiting for ${dealer?.name ?? "the dealer"} to reveal. ${voted} of ${total} voted.`;
+  const me = state?.players.find((p) => p.id === state.you);
+  const tip = !state ? "Connecting…"
+    : state.phase === "waiting" ? (isDealer ? "Deal when you're ready" : "Waiting for the dealer to deal")
+    : state.revealed ? (isDealer ? "Deal the next round" : "Waiting for the dealer to deal the next round")
+    : (me?.voted ? "Card played. You can change it until the reveal" : "Pick a card (drag it to your seat or click it)") + (isDealer ? `. Reveal when everyone's in (${voted}/${total} played)` : "");
 
   return (
     <main>
@@ -140,20 +143,21 @@ export default function Room() {
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
-      <p className="status" role="status">{status}</p>
+      <p className="status tip" role="status" aria-live="polite">{tip}</p>
 
       <ul className="table" aria-label="Players" style={{ listStyle: "none", margin: 0 }}>
         {state?.players.map((p) => {
-          const peek = !p.voted && !state.revealed && p.id !== state.you && cues[p.id]?.on ? cues[p.id] : null;
+          const peek = !state.revealed && p.id !== state.you && cues[p.id]?.on ? cues[p.id] : null;
           const state_ = state.revealed ? (p.vote ? `voted ${p.vote}` : "did not vote") : p.voted ? "has voted" : peek ? "is looking at the cards" : "thinking";
           return (
             <li key={p.id} className={`seat${p.id === state.you ? " own" : ""}${p.id === state.you && drag?.over ? " drop" : drag && p.id === state.you ? " target" : ""}`} aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
               {peek && <div key={peek.seq} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
               {state.revealed && p.vote ? <div key="f" className="card flip" aria-hidden>{label(p.vote)}</div>
-                : p.voted ? <div className="card back" aria-hidden>♠</div>
+                : p.voted ? <div key={p.voteSeq} className="card back" aria-hidden>♠</div>
                 : <div className="slot" aria-hidden>…</div>}
               {p.id === state.dealer && <div className="dealer-tag" aria-hidden>★ Dealer</div>}
-              <div className="name" aria-hidden>{p.name}{p.id === state.you && " (you)"}</div>
+              <div className="name" aria-hidden>{p.name}</div>
+              {p.id === state.you && <div className="you-tag" aria-hidden>▲ You</div>}
             </li>
           );
         })}
@@ -189,7 +193,6 @@ export default function Room() {
         <div className="row" style={{ justifyContent: "center" }}>
           {state.phase === "voting" ? <button disabled={voted === 0} onClick={() => sock.current?.send({ type: "reveal" })}>Reveal</button>
             : <button className="deal" onClick={() => sock.current?.send({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
-          {state.phase === "revealed" && <button className="alt" onClick={() => sock.current?.send({ type: "reset" })}>Wait for players</button>}
         </div>
       )}
       <div className="toasts" aria-hidden>{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>

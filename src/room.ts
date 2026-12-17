@@ -3,7 +3,7 @@ export const DECK = ["0", "1", "2", "3", "5", "8", "13", "21", "?", "coffee"] as
 export type Card = (typeof DECK)[number];
 export const MAX_PLAYERS = 20;
 
-export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number };
+export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number };
 export type Phase = "waiting" | "voting" | "revealed";
 export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number };
 
@@ -36,6 +36,7 @@ export function vote(room: Room, id: string, card: Card): boolean {
   const p = room.players.find((p) => p.id === id);
   if (!p || room.phase !== "voting") return false;
   p.vote = card;
+  p.voteSeq = (p.voteSeq ?? 0) + 1; // every vote (even the same card) bumps it, so clients replay the face-down card; it never carries the value
   return true;
 }
 
@@ -50,14 +51,6 @@ export function deal(room: Room, id: string): boolean {
   if (room.dealer !== id || room.phase === "voting") return false;
   if (room.phase === "revealed") room.round++;
   room.phase = "voting";
-  for (const p of room.players) p.vote = p.hover = null;
-  return true;
-}
-
-export function reset(room: Room, id: string): boolean {
-  if (room.dealer !== id) return false;
-  room.phase = "waiting";
-  room.round++;
   for (const p of room.players) p.vote = p.hover = null;
   return true;
 }
@@ -93,6 +86,7 @@ export function view(room: Room, you: string) {
       id: p.id,
       name: p.name,
       voted: !!p.vote,
+      voteSeq: p.voteSeq ?? 0,
       vote: room.phase === "revealed" ? p.vote : null,
     })),
     stats: room.phase === "revealed" ? stats(room) : null,

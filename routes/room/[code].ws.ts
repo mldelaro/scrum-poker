@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRoom } from "void/ws";
-import { cleanName, deal, DECK, hover, join, leave, MAX_PLAYERS, newRoom, reset, reveal, view, vote, type Room } from "../../src/room";
+import { cleanName, deal, DECK, hover, join, leave, MAX_PLAYERS, newRoom, reveal, view, vote, type Room } from "../../src/room";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
@@ -10,7 +10,6 @@ const Client = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reveal") }),
   z.object({ type: z.literal("deal") }),
   z.object({ type: z.literal("leave") }),
-  z.object({ type: z.literal("reset") }),
 ]);
 // Server messages are built by `view()`, which only includes vote values after reveal.
 const Server = z.union([
@@ -106,7 +105,7 @@ export default defineRoom({
       if (h) await hub.broadcast(h, [me.id]);
       return;
     }
-    const ok = msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : msg.type === "deal" ? deal(room, me.id) : reset(room, me.id);
+    const ok = msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : deal(room, me.id);
     if (ok) {
       await save();
       await sendAll();

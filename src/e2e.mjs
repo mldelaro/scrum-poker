@@ -49,6 +49,17 @@ assert.ok(![...a.log, ...b.log].some((m) => m.type === "state" && m.players.some
 const leak = [...a.log, ...b.log].some((m) => /"vote":"/.test(JSON.stringify(m)));
 assert.ok(!leak, "no vote value before reveal");
 
+// after voting: hover still broadcast; re-vote bumps voteSeq (no value in it)
+const seqOf = () => a.last().players.find((p) => p.id === b.last().you).voteSeq;
+const s1 = seqOf(), nh = a.log.filter((m) => m.type === "hover").length;
+b.send({ type: "hover", card: "21" }); await sleep(300);
+assert.ok(a.log.filter((m) => m.type === "hover").length === nh + 1, "hover broadcast after voting");
+b.send({ type: "vote", card: "8" }); await sleep(300);
+assert.equal(seqOf(), s1 + 1, "re-vote bumps voteSeq");
+b.send({ type: "vote", card: "13" }); await sleep(300);
+assert.equal(seqOf(), s1 + 2);
+assert.ok(a.last().players.every((p) => p.vote === null), "still face-down");
+
 b.send({ type: "reveal" }); await sleep(300);
 assert.ok(!a.last().revealed, "non-dealer cannot reveal");
 a.send({ type: "reveal" }); await sleep(300);
@@ -61,8 +72,6 @@ b.send({ type: "deal" }); await sleep(300);
 assert.equal(b.last().phase, "revealed", "non-dealer cannot deal");
 a.send({ type: "deal" }); await sleep(300);
 assert.ok(b.last().phase === "voting" && b.last().round === 2 && b.last().players.every((p) => !p.voted && p.vote === null), "deal again: new round, votes cleared");
-a.send({ type: "reset" }); await sleep(300);
-assert.ok(b.last().phase === "waiting" && b.last().round === 3, "reset returns to waiting");
 
 a.send({ type: "leave" }); await sleep(500);
 assert.equal(b.last().dealer, b.last().you, "dealer handoff to B");
