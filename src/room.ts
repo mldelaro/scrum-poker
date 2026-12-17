@@ -1,11 +1,15 @@
 // Pure room logic: no I/O, so it is testable and the WebSocket route stays thin.
-export const DECK = ["0", "1", "2", "3", "5", "8", "13", "21", "?", "coffee"] as const;
+export const DECK = ["0", "1", "2", "3", "5", "8", "13", "21", "34", "55", "110", "?", "coffee"] as const;
 export type Card = (typeof DECK)[number];
+export const HIDDEN: readonly Card[] = ["34", "55", "110"]; // fanned out from "?" in the hand
+export const REACTIONS = ["👍", "👎", "😂", "🤔", "😮", "🎉", "☕", "🔥"] as const;
+export type Reaction = (typeof REACTIONS)[number];
 export const MAX_PLAYERS = 20;
+export const MAX_SPECTATORS = 30;
 
-export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number };
+export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number } };
 export type Phase = "waiting" | "voting" | "revealed";
-export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number };
+export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; spectators?: string[] };
 
 export const newRoom = (): Room => ({ players: [], dealer: null, phase: "waiting", round: 1 });
 
@@ -31,6 +35,47 @@ export function leave(room: Room, id: string): Player | undefined {
   if (room.dealer === id) room.dealer = room.players[0]?.id ?? null;
   return gone;
 }
+
+/** Spectators are watchers only: not in players[], never dealer. A room must have players to be watched. */
+export function watch(room: Room, id: string): boolean {
+  room.spectators ??= [];
+  if (room.spectators.includes(id)) return true;
+  if (!room.players.length || room.spectators.length >= MAX_SPECTATORS) return false;
+  room.spectators.push(id);
+  return true;
+}
+export function unwatch(room: Room, id: string): boolean {
+  const i = room.spectators?.indexOf(id) ?? -1;
+  if (i < 0) return false;
+  room.spectators!.splice(i, 1);
+  return true;
+}
+
+/** Players and dealer only, any phase. Fixed emoji set, 1/s refill with burst 3. Returns the broadcast message or null. */
+export function react(room: Room, id: string, emoji: Reaction, now = Date.now()) {
+  const p = room.players.find((p) => p.id === id);
+  if (!p || !REACTIONS.includes(emoji)) return null;
+  const rt = p.rt ?? { n: 3, at: now };
+  rt.n = Math.min(3, rt.n + (now - rt.at) / 1000);
+  rt.at = now;
+  p.rt = rt;
+  if (rt.n < 1) return null;
+  rt.n--;
+  return { type: "react" as const, playerId: id, emoji, seq: (p.rseq = (p.rseq ?? 0) + 1) };
+}
+
+/** Dealer wipes every pick without changing the phase. */
+export function clear(room: Room, id: string): boolean {
+  if (room.dealer !== id || room.phase === "waiting") return false;
+  for (const p of room.players) {
+    if (p.vote) p.voteSeq = (p.voteSeq ?? 0) + 1;
+    p.vote = p.hover = null;
+  }
+  return true;
+}
+
+/** True when two or more players show a 110 (the whole table catches fire). */
+export const inferno = (votes: (Card | null)[]) => votes.filter((v) => v === "110").length >= 2;
 
 export function vote(room: Room, id: string, card: Card): boolean {
   const p = room.players.find((p) => p.id === id);
@@ -65,7 +110,7 @@ export function hover(room: Room, id: string, card: Card | null) {
 
 /** Average of numeric votes, and whether every vote is the same card. */
 export function stats(room: Room) {
-  const votes = room.players.flatMap((p) => (p.vote ? [p.vote] : []));
+  const votes = room.players.flatMap((p) => (p.vote && p.vote !== "coffee" ? [p.vote] : [])); // coffee voters are on a break
   const nums = votes.map(Number).filter((n) => Number.isFinite(n) && votes.length);
   return {
     average: nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10 : null,
@@ -75,10 +120,11 @@ export function stats(room: Room) {
 
 const isNum = (c: Card) => c !== "?" && c !== "coffee";
 /**
- * One row per distinct vote, in deck order. Majority = largest row (ties: all tied). Outlier = numeric row more than
- * one deck step from every numeric majority row; "?" and coffee are never outliers. Consensus = 2+ voters, one row.
+ * One row per distinct vote (coffee voters left out), in deck order. Majority = largest row (ties: all tied). Outlier = numeric row more than
+ * one deck step from every numeric majority row; "?" is never an outlier. Consensus = 2+ voters, one row.
  */
-export function groupRows(votes: { id: string; vote: Card | null }[]) {
+export function groupRows(allVotes: { id: string; vote: Card | null }[]) {
+  const votes = allVotes.filter((v) => v.vote !== "coffee");
   const rows = DECK.flatMap((card) => {
     const ids = votes.filter((v) => v.vote === card).map((v) => v.id);
     return ids.length ? [{ card, ids }] : [];
@@ -95,7 +141,7 @@ export function groupRows(votes: { id: string; vote: Card | null }[]) {
   };
 }
 
-/** What a client may see. A vote value only appears after reveal; before that, just `voted`. */
+/** What a client may see. A vote value only appears after reveal; before that, just `voted` (and `coffee`). */
 export function view(room: Room, you: string) {
   return {
     type: "state" as const,
@@ -104,10 +150,12 @@ export function view(room: Room, you: string) {
     phase: room.phase,
     revealed: room.phase === "revealed",
     round: room.round,
+    spectators: room.spectators?.length ?? 0,
     players: room.players.map((p) => ({
       id: p.id,
       name: p.name,
       voted: !!p.vote,
+      coffee: p.vote === "coffee", // the one value shown face-up during voting
       voteSeq: p.voteSeq ?? 0,
       vote: room.phase === "revealed" ? p.vote : null,
     })),

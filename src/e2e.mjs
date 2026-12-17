@@ -17,6 +17,7 @@ const b = client("Bo"); await b.ready; await sleep(300);
 assert.equal(a.last().players.length, 2, "A sees B join");
 assert.ok(a.log.some((m) => m.type === "note" && m.kind === "join" && m.name === "Bo"), "join note");
 assert.equal(a.last().dealer, a.last().you, "creator is dealer");
+const aid = a.last().you, bid = b.last().you;
 
 assert.equal(a.last().phase, "waiting", "new room waits for players");
 b.send({ type: "vote", card: "5" }); b.send({ type: "hover", card: "8" }); await sleep(300);
@@ -66,7 +67,7 @@ a.send({ type: "reveal" }); await sleep(300);
 assert.ok(b.last().revealed && b.last().stats.average === 9, "reveal shows values + avg");
 assert.deepEqual(b.last().players.map((p) => p.vote).sort(), ["13", "5"]);
 
-const bid = b.last().you, bs = a.last().players.find((p) => p.id === bid).voteSeq;
+const bs = a.last().players.find((p) => p.id === bid).voteSeq;
 b.send({ type: "vote", card: "5" }); await sleep(300);
 assert.deepEqual(a.last().players.map((p) => p.vote).sort(), ["5", "5"], "A sees B's re-vote after reveal");
 assert.equal(a.last().stats.average, 5);
@@ -78,6 +79,48 @@ b.send({ type: "deal" }); await sleep(300);
 assert.equal(b.last().phase, "revealed", "non-dealer cannot deal");
 a.send({ type: "deal" }); await sleep(300);
 assert.ok(b.last().phase === "voting" && b.last().round === 2 && b.last().players.every((p) => !p.voted && p.vote === null), "deal again: new round, votes cleared");
+
+// spectator: same state, no values, cannot act, not a player, never dealer
+const sp = client("Spec"); sp.ws.onopen = () => sp.send({ type: "watch" }); await sleep(600);
+assert.equal(sp.last().players.length, 2, "spectator sees the room");
+assert.equal(a.last().spectators, 1, "players see 1 watching");
+sp.send({ type: "vote", card: "5" }); sp.send({ type: "react", emoji: "🎉" }); sp.send({ type: "deal" }); sp.send({ type: "clear" }); await sleep(300);
+assert.ok(a.last().players.every((p) => !p.voted) && a.last().dealer === a.last().you && !a.log.some((m) => m.type === "react"), "spectator cannot vote/react/deal/clear");
+
+// react: broadcast to everyone (spectator too), fixed set only (invalid emoji: unit test; the schema closes such a socket)
+b.send({ type: "react", emoji: "🎉" }); await sleep(300);
+const rx = (c) => c.log.filter((m) => m.type === "react");
+assert.ok(rx(a).length === 1 && rx(sp).length === 1 && rx(a)[0].emoji === "🎉" && rx(a)[0].playerId === b.last().you, "react broadcast");
+
+// coffee is face-up while voting; no other value leaks
+b.send({ type: "vote", card: "coffee" }); a.send({ type: "vote", card: "34" }); await sleep(300);
+for (const c of [a, sp]) assert.ok(c.last().players.find((p) => p.id === bid).coffee && !c.last().players.find((p) => p.id === aid).coffee, "coffee visible, hidden card not");
+assert.ok(![...a.log, ...sp.log].some((m) => m.type === "state" && /"vote":"/.test(JSON.stringify(m)) && !m.revealed), "no vote value in voting");
+
+// dealer clear: picks wiped, phase stays
+b.send({ type: "clear" }); await sleep(200);
+assert.ok(a.last().players.every((p) => p.voted), "non-dealer cannot clear");
+a.send({ type: "clear" }); await sleep(300);
+assert.ok(a.last().phase === "voting" && a.last().players.every((p) => !p.voted && !p.coffee), "clear keeps voting, wipes picks");
+
+// pit boss: wrong password rejected, right one lists this room (password from env, never in the repo)
+const pw = process.env.PIT_BOSS_PASSWORD;
+assert.ok(pw, "set PIT_BOSS_PASSWORD to run the pit boss check");
+const pb = new WebSocket(`${base}/pitboss`), pbl = [];
+pb.onmessage = (e) => pbl.push(JSON.parse(e.data));
+await new Promise((r) => (pb.onopen = r));
+pb.send(JSON.stringify({ type: "list" })); await sleep(300);
+assert.equal(pbl.length, 0, "no list before auth");
+pb.send(JSON.stringify({ type: "auth", password: "definitely-wrong" })); await sleep(400);
+assert.equal(pbl.at(-1).ok, false, "wrong password rejected");
+pb.send(JSON.stringify({ type: "list" })); await sleep(300);
+assert.ok(!pbl.some((m) => m.type === "rooms"), "still no list");
+pb.send(JSON.stringify({ type: "auth", password: pw })); await sleep(400);
+assert.equal(pbl.at(-1).ok, true, "right password accepted");
+pb.send(JSON.stringify({ type: "list" })); await sleep(500);
+const me = pbl.findLast((m) => m.type === "rooms").rooms.find((r) => r.code === code);
+assert.ok(me && me.players === 2 && me.spectators === 1 && me.phase === "voting", "pit boss sees this room");
+pb.close(); sp.ws.close();
 
 a.send({ type: "leave" }); await sleep(500);
 assert.equal(b.last().dealer, b.last().you, "dealer handoff to B");

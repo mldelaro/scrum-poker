@@ -1,6 +1,6 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { cleanName, deal, groupRows, hover, join, leave, newRoom, reveal, view, vote } from "./room.ts";
+import { clear, cleanName, deal, DECK, groupRows, hover, inferno, join, leave, MAX_SPECTATORS, newRoom, react, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -74,11 +74,64 @@ const g = (...v: (string | null)[]) => groupRows(v.map((vote, i) => ({ id: "p" +
 const flags = (x: ReturnType<typeof g>) => x.rows.map((r) => r.card + (r.majority ? "M" : "") + (r.outlier ? "O" : ""));
 assert.deepEqual(flags(g("5", "5", "8", "13", "3")), ["3", "5M", "8", "13O"], "13 is two steps from 5; 3 and 8 are one");
 assert.deepEqual(flags(g("5", "5", "8", "8", "21")), ["5M", "8M", "21O"], "ties: all tied are majority");
-assert.deepEqual(flags(g("3", "3", "?", "coffee", "0")), ["0O", "3M", "?", "coffee"], "?/coffee neutral, 0 is two steps from 3");
+assert.deepEqual(flags(g("3", "3", "?", "coffee", "0")), ["0O", "3M", "?"], "? neutral, coffee left out, 0 is two steps from 3");
 assert.deepEqual(flags(g("?", "?", "1", "21")), ["1", "21", "?M"], "no numeric majority: no outliers");
 assert.deepEqual(g("8", "8", null).rows.map((r) => r.ids.length), [2], "non-voters are not rows");
 assert.ok(g("8", "8").consensus && !g("8").consensus && !g("8", "5").consensus && !g("?", "?", "?").rows[0].outlier);
 assert.deepEqual(g("1", "1", "13").rows[0].ids, ["p0", "p1"]);
+
+// hidden cards: 34/55/110 sit between 21 and ?, outliers use the full deck order
+assert.deepEqual(DECK.slice(7, 12), ["21", "34", "55", "110", "?"]);
+assert.deepEqual(flags(g("21", "21", "55", "110")), ["21M", "55O", "110O"]);
+assert.deepEqual(flags(g("21", "21", "34")), ["21M", "34"]);
+
+// inferno: two or more 110s
+assert.ok(inferno(["110", "5", "110"]) && !inferno(["110", "5", null]) && !inferno([]));
+
+// spectators: watch only, never in players[] or dealer, counted separately, capped
+const w = newRoom();
+assert.ok(!watch(w, "s0"), "an empty room cannot be watched");
+join(w, "a", "Ann"); join(w, "b", "Bo");
+assert.ok(watch(w, "s0") && watch(w, "s0") && w.spectators!.length === 1);
+assert.ok(!vote(w, "s0", "5") && !hover(w, "s0", "5") && !deal(w, "s0") && !clear(w, "s0") && !react(w, "s0", "👍"), "spectator cannot act");
+assert.ok(w.dealer === "a" && w.players.length === 2);
+leave(w, "a");
+assert.equal(w.dealer, "b", "spectator never becomes dealer");
+assert.equal(view(w, "s0").spectators, 1);
+assert.ok(unwatch(w, "s0") && view(w, "b").spectators === 0 && !unwatch(w, "s0"));
+for (let i = 0; i < MAX_SPECTATORS + 5; i++) watch(w, "w" + i);
+assert.equal(w.spectators!.length, MAX_SPECTATORS, "spectator cap");
+
+// coffee: face-up (flag only) while voting, never another value; left out of rows, stats and consensus after reveal
+const c = newRoom();
+join(c, "a", "Ann"); join(c, "b", "Bo"); join(c, "c", "Cy");
+deal(c, "a");
+vote(c, "a", "coffee"); vote(c, "b", "8"); vote(c, "c", "8");
+const cv = view(c, "b");
+assert.deepEqual(cv.players.map((p) => p.coffee), [true, false, false]);
+assert.ok(!/"vote":"/.test(JSON.stringify(cv)) && !JSON.stringify(cv).includes("8"), "only coffee is exposed while voting");
+reveal(c, "a");
+assert.equal(stats(c).average, 8);
+assert.equal(stats(c).consensus, "8", "coffee voter does not break consensus");
+assert.ok(!groupRows(view(c, "a").players.map((p) => ({ id: p.id, vote: p.vote }))).rows.some((r) => r.card === "coffee"));
+
+// clear: wipes picks, keeps the phase, dealer only
+assert.ok(!clear(c, "b") && c.phase === "revealed");
+const cs = c.players[1].voteSeq!;
+assert.ok(clear(c, "a") && c.phase === "revealed" && c.players.every((p) => !p.vote) && c.players[1].voteSeq === cs + 1);
+assert.equal(view(c, "a").stats!.average, null);
+deal(c, "a");
+vote(c, "b", "110");
+assert.ok(clear(c, "a") && c.phase === "voting" && !view(c, "b").players.some((p) => p.voted));
+assert.ok(vote(c, "b", "34") && vote(c, "b", "55") && vote(c, "b", "110"), "hidden cards accepted");
+
+// react: fixed set, players only, burst 3 then 1/s
+const t0 = 1_000_000;
+assert.equal(react(c, "a", "💩" as never, t0), null, "emoji outside the set is refused");
+const seqs = [0, 1, 2, 3].map(() => react(c, "a", "🔥", t0)?.seq);
+assert.deepEqual(seqs, [1, 2, 3, undefined], "burst of 3");
+assert.equal(react(c, "a", "🔥", t0 + 1100)?.seq, 4, "refills 1 per second");
+assert.ok(react(c, "b", "🎉", t0) && !react(c, "nobody", "🎉", t0));
 
 for (let i = 0; i < 30; i++) join(r, "x" + i, "P");
 assert.equal(r.players.length, 20, "player cap");

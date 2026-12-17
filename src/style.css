@@ -94,6 +94,38 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 @keyframes wobble { to { transform:rotate(8deg) translateY(-4px); } }
 @keyframes idle { to { transform:rotate(2.5deg) translateY(-7px); } }
 @keyframes pop { 0% { transform:scale(.3); opacity:0; } 100% { transform:none; opacity:1; } }
+/* Reactions: fixed emoji bubble beside the seat for ~3s (keyed by seq so repeats replay); a selected card wiggles via alternating keyframe names. */
+.seat, .rcard { position:relative; }
+.bubble { position:absolute; top:-30px; right:-10px; z-index:6; padding:2px 8px; font-size:1.5rem; line-height:1.3; background:var(--paper); border:3px solid #000; border-radius:14px 14px 14px 2px; box-shadow:3px 3px 0 #000; pointer-events:none; animation: bubble 3s ease-out both; }
+.rcard .bubble { top:-22px; right:-14px; font-size:1.2rem; }
+.nm { position:relative; display:inline-block; margin-right:.6em; }
+.nm .bubble { top:-34px; right:auto; left:100%; }
+.wig0 { animation: wigA .6s ease-in-out; }
+.wig1 { animation: wigB .6s ease-in-out; }
+.react { padding:6px 10px; font-size:1.3rem; }
+.danger { background:#ff6b6b; }
+.pit { width:100%; border-collapse:collapse; } .pit th, .pit td { padding:8px; text-align:left; border-bottom:2px solid #fff3; } .pit .code { font-size:1.4rem; }
+a.btn { display:inline-block; text-decoration:none; }
+
+/* Hidden 34/55/110 fan out above "?" on hover or focus-within (transition only, no animation toggled). */
+.hand-deal.q .fan { position:absolute; bottom:100%; right:0; display:flex; gap:8px; padding-bottom:16px; opacity:0; visibility:hidden; transform:translateY(12px) scale(.85); transform-origin:100% 100%; transition:transform .2s, opacity .2s, visibility 0s .2s; }
+.hand-deal.q:hover .fan, .hand-deal.q:focus-within .fan, .hand-deal.q .fan.open { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
+
+/* 110: flames behind the card and its row slot. */
+.rcard.fire::before { content:""; position:absolute; left:-10px; right:-10px; bottom:18px; height:96px; pointer-events:none; filter:blur(2px); transform-origin:50% 100%;
+  background: radial-gradient(ellipse at 50% 100%, #ffd23f 0 25%, #ff7b00 45%, #ff2d00 65%, transparent 72%); animation: flame .45s ease-in-out infinite alternate; }
+.rcard.fire > * { position:relative; }
+.rcard.fire .card { box-shadow:0 0 18px 4px #ff7b00, 4px 4px 0 #000; }
+/* Two or more 110s: the whole play area burns for ~2.5s, then fades. Without animation (reduced motion) it is a static tint until removed. */
+.blaze { position:fixed; inset:0; z-index:50; pointer-events:none; opacity:.45;
+  background: radial-gradient(ellipse at 50% 110%, #ffd23f 0, #ff7b00 30%, #ff2d00aa 55%, transparent 80%), linear-gradient(to top, #ff2d00aa, transparent 70%);
+  animation: blaze 2.5s ease-out both; }
+
+@keyframes bubble { 0% { opacity:0; transform:scale(.3) translateY(10px); } 10% { opacity:1; transform:scale(1.1); } 15% { transform:none; } 85% { opacity:1; } 100% { opacity:0; } }
+@keyframes wigA { 0%,100% { transform:none; } 20% { transform:rotate(-9deg); } 40% { transform:rotate(8deg); } 60% { transform:rotate(-6deg); } 80% { transform:rotate(4deg); } }
+@keyframes wigB { 0%,100% { transform:none; } 20% { transform:rotate(-9deg); } 40% { transform:rotate(8deg); } 60% { transform:rotate(-6deg); } 80% { transform:rotate(4deg); } }
+@keyframes flame { from { transform:scaleY(.85) skewX(-5deg); } to { transform:scaleY(1.15) skewX(5deg); } }
+@keyframes blaze { 0% { opacity:0; transform:translateY(25%); } 15% { opacity:.95; transform:none; } 60% { opacity:.8; } 100% { opacity:0; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation:none !important; transition:none !important; }
   .hand button.card:hover:not(:disabled), .hand button.card:focus-visible { transform:none; background:var(--gold); }

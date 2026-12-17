@@ -7,6 +7,7 @@ const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), (n) 
 export default function Home() {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
+  const [watch, setWatch] = useState("");
   useEffect(() => setName(localStorage.getItem("poker-name") ?? ""), []);
 
   const go = (c: string) => {
@@ -26,6 +27,10 @@ export default function Home() {
       <form className="panel row" onSubmit={(e) => { e.preventDefault(); if (ok && code.length === 5) go(code); }}>
         <label>Room code <input value={code} maxLength={5} size={7} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} /></label>
         <button className="alt" disabled={!ok || code.length !== 5}>Join room</button>
+      </form>
+      <form className="panel row" onSubmit={(e) => { e.preventDefault(); if (watch.length === 5) window.location.href = `/r/${watch}?role=spectator`; }}>
+        <label>Watch a room <input value={watch} maxLength={5} size={7} placeholder="CODE" onChange={(e) => setWatch(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} /></label>
+        <button className="alt" disabled={watch.length !== 5}>Watch</button>
       </form>
     </main>
   );

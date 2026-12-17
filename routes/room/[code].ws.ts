@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineRoom } from "void/ws";
-import { cleanName, deal, DECK, hover, join, leave, MAX_PLAYERS, newRoom, reveal, view, vote, type Room } from "../../src/room";
+import { Registry } from "../../durable-objects/registry";
+import { clear, cleanName, deal, DECK, hover, join, leave, MAX_PLAYERS, MAX_SPECTATORS, newRoom, react, REACTIONS, reveal, unwatch, view, vote, watch, type Room } from "../../src/room";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
@@ -10,13 +11,17 @@ const Client = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reveal") }),
   z.object({ type: z.literal("deal") }),
   z.object({ type: z.literal("leave") }),
+  z.object({ type: z.literal("watch") }), // spectator: sees the room, takes no part
+  z.object({ type: z.literal("clear") }),
+  z.object({ type: z.literal("react"), emoji: z.enum(REACTIONS) }),
 ]);
 // Server messages are built by `view()`, which only includes vote values after reveal.
 const Server = z.union([
   z.looseObject({ type: z.literal("state") }),
   z.object({ type: z.literal("hover"), playerId: z.string(), on: z.boolean(), seq: z.number() }),
+  z.object({ type: z.literal("react"), playerId: z.string(), emoji: z.enum(REACTIONS), seq: z.number() }),
   z.object({ type: z.literal("note"), kind: z.enum(["join", "leave", "dealer"]), name: z.string() }),
-  z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name"]) }),
+  z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom"]) }),
 ]);
 
 // Room state lives in this Durable Object (cached here, mirrored in its storage so it
@@ -40,22 +45,29 @@ function allow(connId: string, hover: boolean) {
   return true;
 }
 
-// Removes a player now (Leave button or socket close), hands off dealer, tells the rest. Safe to call twice.
+// Tells the registry (pit boss list) about this room. Best effort: a registry hiccup must not break the game.
+const report = (code: string, room: Room) =>
+  (room.players.length ? Registry.get("all").set(code, { players: room.players.length, spectators: room.spectators?.length ?? 0, phase: room.phase, round: room.round }) : Registry.get("all").remove(code)).catch(() => {});
+
+// Removes a player or spectator now (Leave button or socket close), hands off dealer, tells the rest. Safe to call twice.
 async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0], id: string) {
   buckets.delete(id);
   const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
   if (!room) return;
   const before = room.dealer;
   const gone = leave(room, id);
-  if (!gone) return;
+  if (!gone && !unwatch(room, id)) return;
   const rest = [...ctx.room.getConnections()].filter((c) => c.id !== id);
   if (!room.players.length) {
     rooms.delete(ctx.id);
-    return void (await ctx.storage.deleteAll());
+    await ctx.storage.deleteAll();
+    await report(ctx.params.code!, room);
+    return void (await Promise.all(rest.map((c) => c.close(1000, "ended")))); // only spectators can be left
   }
   rooms.set(ctx.id, room);
   await ctx.storage.put("room", room);
-  await Promise.all(rest.map((c) => c.send({ type: "note", kind: "leave", name: gone.name })));
+  void report(ctx.params.code!, room);
+  if (gone) await Promise.all(rest.map((c) => c.send({ type: "note", kind: "leave", name: gone.name })));
   if (room.dealer !== before) {
     const d = room.players.find((p) => p.id === room.dealer)!;
     await Promise.all(rest.map((c) => c.send({ type: "note", kind: "dealer", name: d.name })));
@@ -67,12 +79,16 @@ export default defineRoom({
   messages: { client: Client, server: Server },
   onBeforeConnect(ctx) {
     if (!/^[A-Z0-9]{5}$/.test(ctx.params.code ?? "")) return new Response("Bad room code", { status: 404 });
-    if ([...ctx.room.getConnections()].length >= MAX_PLAYERS * 2) return new Response("Room is full", { status: 429 });
+    if ([...ctx.room.getConnections()].length >= MAX_PLAYERS + MAX_SPECTATORS + 10) return new Response("Room is full", { status: 429 });
   },
   async onMessage(ctx, msg) {
     const { connection: me, room: hub } = ctx;
     if (!allow(me.id, msg.type === "hover")) return;
     let room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
+    if (msg.type === "watch" && !room?.players.length) { // never creates a room
+      await me.send({ type: "error", code: "noroom" });
+      return me.close(1008, "noroom");
+    }
     room ??= newRoom();
     room.phase ??= "waiting"; // rooms stored before phases existed
     rooms.set(ctx.id, room);
@@ -88,7 +104,18 @@ export default defineRoom({
         return me.close(1008, "full");
       }
       await save();
+      void report(ctx.params.code!, room);
       await hub.broadcast({ type: "note", kind: "join", name }, [me.id]);
+      return void (await sendAll());
+    }
+
+    if (msg.type === "watch") {
+      if (!watch(room, me.id)) {
+        await me.send({ type: "error", code: "full" });
+        return me.close(1008, "full");
+      }
+      await save();
+      void report(ctx.params.code!, room);
       return void (await sendAll());
     }
 
@@ -98,16 +125,22 @@ export default defineRoom({
     }
 
     const player = room.players.find((p) => p.id === me.id);
-    if (!player) return me.send({ type: "error", code: "rejoin" });
+    if (!player) return room.spectators?.includes(me.id) ? undefined : me.send({ type: "error", code: "rejoin" }); // spectators can do nothing else
 
     if (msg.type === "hover") {
       const h = hover(room, me.id, msg.card); // not persisted: cosmetic only. Others learn that it moved, never which card.
       if (h) await hub.broadcast(h, [me.id]);
       return;
     }
-    const ok = msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : deal(room, me.id);
+    if (msg.type === "react") {
+      const r = react(room, me.id, msg.emoji);
+      if (r) await hub.broadcast(r);
+      return;
+    }
+    const ok = msg.type === "clear" ? clear(room, me.id) : msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : deal(room, me.id);
     if (ok) {
       await save();
+      if (msg.type !== "vote") void report(ctx.params.code!, room);
       await sendAll();
     }
   },
