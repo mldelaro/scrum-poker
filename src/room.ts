@@ -1,7 +1,7 @@
 // Pure room logic: no I/O, so it is testable and the WebSocket route stays thin.
 export const DECK = ["0", "1", "2", "3", "5", "8", "13", "21", "34", "55", "110", "?", "coffee"] as const;
 export type Card = (typeof DECK)[number];
-export const HIDDEN: readonly Card[] = ["34", "55", "110"]; // fanned out from "?" in the hand
+export const HIDDEN: readonly Card[] = ["0", "34", "55", "110"]; // fanned out from "?" in the hand
 export const REACTIONS = ["👍", "👎", "😂", "🤔", "😮", "🎉", "☕", "🔥"] as const;
 export type Reaction = (typeof REACTIONS)[number];
 import { IDLE_MS, MAX_PLAYERS, MAX_ROOM_BYTES, MAX_SPECTATORS, TTL_MS } from "./limits.ts";
@@ -90,8 +90,8 @@ export function clear(room: Room, id: string): boolean {
   return true;
 }
 
-/** Cards still in the local hand: the played card lives on the seat or in its row, never in two places. */
-export const handCards = (vote: Card | null): Card[] => DECK.filter((c) => c !== vote);
+/** The hand, one entry per deck slot: the played card lives on the seat or in its row, never in two places, and its slot stays as a gap (null). */
+export const handCards = (vote: Card | null): (Card | null)[] => DECK.map((c) => (c === vote ? null : c));
 
 /** True when two or more players show a 110 (the whole table catches fire). */
 export const inferno = (votes: (Card | null)[]) => votes.filter((v) => v === "110").length >= 2;

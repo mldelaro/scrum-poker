@@ -25,7 +25,7 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 
 .table { display:flex; flex-wrap:wrap; gap:22px 18px; justify-content:center; padding:24px 8px; min-height:190px; }
 .seat { width:92px; text-align:center; position:relative; animation: deal .45s cubic-bezier(.2,1.4,.4,1) both; }
-.seat .name { font-size:.85rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:6px; }
+.seat .name { font-size:1rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:6px; }
 /* Own seat: gold frame + glow, lifted, plus a text plate (not color alone). No animation property, so the deal-in keeps working. */
 .seat.own { top:-8px; padding:8px 4px 6px; background:#FFC62724; outline:3px solid var(--gold); box-shadow:0 0 0 3px #000, 0 0 22px 4px #FFC627aa, 6px 8px 0 #000; }
 .you-tag { display:inline-block; margin-top:4px; padding:1px 8px; background:var(--maroon); color:var(--gold); border:2px solid var(--gold); box-shadow:2px 2px 0 #000; font-size:.75rem; font-weight:900; text-transform:uppercase; letter-spacing:.08em; }
@@ -54,7 +54,7 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .rcards { display:flex; flex-wrap:wrap; gap:12px; }
 .rcard { width:78px; text-align:center; transition:transform .5s cubic-bezier(.34,1.2,.64,1); }
 .rcard .card { width:56px; height:78px; font-size:1.5rem; }
-.rcard .name { font-size:.8rem; font-weight:700; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rcard .name { font-size:.95rem; font-weight:700; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rcard.own .card { outline:3px solid var(--gold); outline-offset:2px; }
 
 .hand { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; padding:18px 0; }
@@ -173,5 +173,7 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 /* Card travel: the local card leaves the hand for the seat/row (one copy). Own seat card is moved by FLIP, so no mount animation; the pip is a self-only value marker. */
 .card.back.mine { animation:none; position:relative; }
 .pip { position:absolute; top:-9px; left:-9px; min-width:26px; padding:0 4px; font-size:.95rem; line-height:1.4; color:var(--ink); background:var(--gold); border:2px solid #000; box-shadow:2px 2px 0 #000; }
-.hand .slot { width:78px; height:110px; font-size:2rem; opacity:.5; }
+.hand .slot { width:78px; height:110px; opacity:.35; }
+.leave { margin-left:auto; display:inline-flex; align-items:center; gap:6px; }
+.gallery .nm, .vrow.none .name { font-size:1.15rem; }
 .hand.settled .hand-deal { animation:none; }

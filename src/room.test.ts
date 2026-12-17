@@ -1,13 +1,15 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { clear, cleanName, deal, DECK, groupRows, handCards, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
+import { clear, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
 assert.equal(cleanName("x".repeat(40))!.length, 24);
 assert.deepEqual(handCards(null), [...DECK], "no vote: full hand");
-assert.deepEqual(handCards("5"), DECK.filter((c) => c !== "5"), "vote leaves the hand");
-assert.ok(!handCards("55").includes("55") && handCards("55").includes("34") && handCards("55").includes("?"), "hidden card leaves the fan only");
+assert.deepEqual(handCards("5"), DECK.map((c) => (c === "5" ? null : c)), "vote leaves a gap in its own slot");
+assert.equal(handCards("5").length, DECK.length, "slots never close");
+assert.ok(handCards("55").includes(null) && !handCards("55").includes("55") && handCards("55").includes("34") && handCards("55").includes("?"), "hidden card leaves the fan only");
+assert.ok(HIDDEN.includes("0") && DECK[0] === "0", "0 fans out behind ? but still sorts first");
 
 const r = newRoom();
 join(r, "a", "Ann");

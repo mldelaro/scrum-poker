@@ -11,7 +11,7 @@ type Socket = ReturnType<typeof connect<"/room/:code">>;
 const label = (c: Card) => (c === "coffee" ? "☕" : c);
 const NOTES = { join: "joined", leave: "left", dealer: "is now the dealer" };
 const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code." };
-const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 34/55/110 fan out from "?"
+const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 0/34/55/110 fan out from "?"
 
 export default function Room() {
   const [code, setCode] = useState("");
@@ -232,8 +232,8 @@ export default function Room() {
         <span>Room <span className="code">{code}</span></span>
         <button className="alt" onClick={copy}>{copied ? "Copied!" : "Copy link"}</button>
         {state && <span>Round {state.round}</span>}
-        {state && <span>{state.spectators.length} watching</span>}
-        <button className="alt" onClick={leave}>Leave</button>
+        {state && state.spectators.length > 0 && <span>{state.spectators.length} watching</span>}
+        <button className="alt leave" onClick={leave}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M9 4H4v16h5M16 8l4 4-4 4M20 12H9" /></svg> Leave</button>
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
@@ -299,12 +299,12 @@ export default function Room() {
 
       {spec ? null : state && state.phase !== "waiting" ? (
         <div key={state.round} className={`hand${settled === state.round ? " settled" : ""}`} role="group" aria-label="Your cards">
-          {BASE.filter((c) => c === "?" || inHand.includes(c)).map((c) => (
+          {BASE.map((c) => (
             <div key={c} data-slot={c} className={`hand-deal${c === "?" ? " q" : ""}${drag?.card === c || (c === "?" && drag && HIDDEN.includes(drag.card)) ? " up" : ""}`} style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>
-              <div className="hand-idle" style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>{inHand.includes(c) ? cardBtn(c) : <div className="slot" aria-hidden>?</div>}</div>
+              <div className="hand-idle" style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>{inHand.includes(c) ? cardBtn(c) : <div className="slot" aria-hidden />}</div>
               {c === "?" && (
                 // Hidden cards: hover or focus on "?" opens the fan; focus inside keeps it open. Never animated on hover (transition only).
-                <div className={`fan${drag && HIDDEN.includes(drag.card) ? " open" : ""}`}>{HIDDEN.filter((h) => inHand.includes(h)).map((h) => <div key={h}>{cardBtn(h)}</div>)}</div>
+                <div className={`fan${drag && HIDDEN.includes(drag.card) ? " open" : ""}`}>{HIDDEN.map((h) => <div key={h}>{inHand.includes(h) ? cardBtn(h) : <div className="slot" aria-hidden />}</div>)}</div>
               )}
             </div>
           ))}
