@@ -23,8 +23,7 @@ export default function Room() {
   const [error, setError] = useState("");
   const [mine, setMine] = useState<Card | null>(null);
   const [copied, setCopied] = useState(false);
-  const [eye, setEye] = useState(false); // spectator popover
-  const eyeBox = useRef<HTMLSpanElement>(null);
+  const [eye, setEye] = useState<"players" | "watchers" | null>(null); // header popover open now (one at a time)
   const [hist, setHist] = useState(false); // past-rounds dropdown
   const histBox = useRef<HTMLSpanElement>(null);
   const eyeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -206,11 +205,11 @@ export default function Room() {
   };
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Popover: hover or click opens; Escape, outside click, or leaving (after a short delay, so the pointer can cross the gap) closes.
-  const eyeOpen = () => { clearTimeout(eyeTimer.current); setEye(true); };
-  const eyeShut = () => { clearTimeout(eyeTimer.current); eyeTimer.current = setTimeout(() => setEye(false), 200); };
+  const eyeOpen = (k: "players" | "watchers") => { clearTimeout(eyeTimer.current); setEye(k); };
+  const eyeShut = (k: "players" | "watchers") => { clearTimeout(eyeTimer.current); eyeTimer.current = setTimeout(() => setEye((c) => (c === k ? null : c)), 200); };
   useEffect(() => {
     if (!eye) return;
-    const out = (e: PointerEvent) => { if (!eyeBox.current?.contains(e.target as Node)) setEye(false); };
+    const out = (e: PointerEvent) => { if (!(e.target as Element).closest(`[data-pop="${eye}"]`)) setEye(null); };
     document.addEventListener("pointerdown", out);
     return () => document.removeEventListener("pointerdown", out);
   }, [eye]);
@@ -265,25 +264,27 @@ export default function Room() {
     <main>
       <h1>Scrum <span>Poker</span></h1>
       <div className="panel row bar">
-        <button className="chip" onClick={copy} aria-label={`Room code ${code}. Copy invite link`}>
+        <button className="chip" onClick={copy} aria-label={`Room code ${code}. Copy room link`}>
           <span className="code" aria-hidden>{code}</span>
-          {copied ? <b className="copied" aria-hidden>Copied!</b> : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="1" /><path d="M5 15V5h10" /></svg>}
+          {copied ? <b className="copied" aria-hidden>Copied Room Link</b> : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4" /></svg>}
         </button>
-        <span className="sr-only" role="status" aria-live="polite">{copied ? "Copied! Invite link copied to clipboard" : ""}</span>
-        {state && <span className="count">{state.players.length} {state.players.length === 1 ? "player" : "players"}</span>}
-        {state && state.spectators.length > 0 && (
-          <span className="eye" ref={eyeBox} onPointerEnter={(e) => e.pointerType === "mouse" && eyeOpen()} onPointerLeave={(e) => e.pointerType === "mouse" && eyeShut()}
-            onKeyDown={(e) => { if (e.key === "Escape" && eye) { setEye(false); eyeBox.current?.querySelector("button")?.focus(); } }}>
-            <button className="pill" aria-expanded={eye} aria-controls="watchers" aria-label={`${state.spectators.length} watching`} onClick={() => (eye ? setEye(false) : eyeOpen())}>
-              <span aria-hidden>👁 {state.spectators.length}</span>
+        <span className="sr-only" role="status" aria-live="polite">{copied ? "Copied Room Link" : ""}</span>
+        {state && ([
+          { k: "players" as const, icon: "♠", label: `${state.players.length} ${state.players.length === 1 ? "player" : "players"}, show list`, title: "Players", list: state.players.map((x) => ({ id: x.id, name: x.name as string | null, dealer: x.id === state.dealer })) },
+          ...(state.spectators.length ? [{ k: "watchers" as const, icon: "👁", label: `${state.spectators.length} watching`, title: "Watching", list: state.spectators.map((x) => ({ id: x.id, name: x.name, dealer: false })) }] : []),
+        ]).map((g) => (
+          <span key={g.k} className="eye" data-pop={g.k} onPointerEnter={(e) => e.pointerType === "mouse" && eyeOpen(g.k)} onPointerLeave={(e) => e.pointerType === "mouse" && eyeShut(g.k)}
+            onKeyDown={(e) => { if (e.key === "Escape" && eye === g.k) { setEye(null); e.currentTarget.querySelector("button")?.focus(); } }}>
+            <button className="pill" aria-expanded={eye === g.k} aria-controls={g.k} aria-label={g.label} onClick={() => (eye === g.k ? setEye(null) : eyeOpen(g.k))}>
+              <span aria-hidden>{g.icon} {g.list.length}</span>
             </button>
-            {eye && (
-              <div id="watchers" className="pop" role="group" aria-label="Watching">
-                <ul>{state.spectators.map((x) => <li key={x.id} className={x.name ? "" : "anon"}>{x.name ?? "Anonymous"}{x.id === state.you ? " (you)" : ""}</li>)}</ul>
+            {eye === g.k && (
+              <div id={g.k} className="pop" role="group" aria-label={g.title}>
+                <ul>{g.list.map((x) => <li key={x.id} className={x.name ? "" : "anon"}>{x.name ?? "Anonymous"}{x.dealer && <b className="dtag"> Dealer</b>}{x.id === state.you ? " (you)" : ""}</li>)}</ul>
               </div>
             )}
           </span>
-        )}
+        ))}
         <button className="alt leave" onClick={leave}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M9 4H4v16h5M16 8l4 4-4 4M20 12H9" /></svg> Leave</button>
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
