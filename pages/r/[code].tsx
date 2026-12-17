@@ -22,7 +22,7 @@ export default function Room() {
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [error, setError] = useState("");
   const [mine, setMine] = useState<Card | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"Code" | "Room Link" | null>(null);
   const [eye, setEye] = useState<"players" | "watchers" | null>(null); // header popover open now (one at a time)
   const [hist, setHist] = useState(false); // past-rounds dropdown
   const histBox = useRef<HTMLSpanElement>(null);
@@ -190,9 +190,9 @@ export default function Room() {
     setState(null);
     setTimeout(() => location.assign("/"), 250);
   };
-  // Copies the invite link. Fallback for no/blocked Clipboard API: select a hidden input and execCommand.
-  const copy = async () => {
-    const url = `${location.origin}/r/${code}`;
+  // Copies the room code or the invite link. Fallback for no/blocked Clipboard API: select a hidden input and execCommand.
+  const copy = async (what: "Code" | "Room Link") => {
+    const url = what === "Code" ? code : `${location.origin}/r/${code}`;
     let ok = false;
     try { await navigator.clipboard.writeText(url); ok = true; } catch {
       const i = document.createElement("input");
@@ -201,7 +201,7 @@ export default function Room() {
       try { ok = document.execCommand("copy"); } catch { /* stays false */ }
       i.remove();
     }
-    if (ok) { setCopied(true); clearTimeout(copyTimer.current); copyTimer.current = setTimeout(() => setCopied(false), 1500); }
+    if (ok) { setCopied(what); clearTimeout(copyTimer.current); copyTimer.current = setTimeout(() => setCopied(null), 1500); }
   };
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Popover: hover or click opens; Escape, outside click, or leaving (after a short delay, so the pointer can cross the gap) closes.
@@ -264,11 +264,13 @@ export default function Room() {
     <main>
       <h1>Scrum <span>Poker</span></h1>
       <div className="panel row bar">
-        <button className="chip" onClick={copy} aria-label={`Room code ${code}. Copy room link`}>
-          <span className="code" aria-hidden>{code}</span>
-          {copied ? <b className="copied" aria-hidden>Copied Room Link</b> : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4" /></svg>}
-        </button>
-        <span className="sr-only" role="status" aria-live="polite">{copied ? "Copied Room Link" : ""}</span>
+        <span className="chip">
+          <span className="code">{code}</span>
+          <button onClick={() => copy("Code")} aria-label="Copy room code"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="12" height="12" /><path d="M5 15V5a1 1 0 0 1 1-1h10" /></svg></button>
+          <button onClick={() => copy("Room Link")} aria-label="Copy room link"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4" /></svg></button>
+          {copied && <b className="copied" aria-hidden>Copied {copied}</b>}
+        </span>
+        <span className="sr-only" role="status" aria-live="polite">{copied ? `Copied ${copied}` : ""}</span>
         {state && ([
           { k: "players" as const, icon: "♠", label: `${state.players.length} ${state.players.length === 1 ? "player" : "players"}, show list`, title: "Players", list: state.players.map((x) => ({ id: x.id, name: x.name as string | null, dealer: x.id === state.dealer })) },
           ...(state.spectators.length ? [{ k: "watchers" as const, icon: "👁", label: `${state.spectators.length} watching`, title: "Watching", list: state.spectators.map((x) => ({ id: x.id, name: x.name, dealer: false })) }] : []),

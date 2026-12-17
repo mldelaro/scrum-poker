@@ -181,6 +181,38 @@ pb.send(JSON.stringify({ type: "list" })); await sleep(500);
 assert.ok(!pbl.findLast((m) => m.type === "rooms").rooms.some((r) => r.code === code), "room gone from the list");
 const late = client("Late"); late.ws.onopen = () => late.send({ type: "watch" }); await sleep(600);
 assert.ok(late.log.some((m) => m.type === "error" && m.code === "noroom"), "deleted room is empty: nothing to watch");
+
+// Empty room: Leave by everyone deletes at once; sockets closed without Leave delete after the 30s grace (registry sweep).
+const GRACE = 30_000; // keep in step with GRACE_MS in src/limits.ts
+async function lifecycle(how) {
+  const rc = Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.random() * 24 | 0]).join("");
+  const mk = (name) => { const ws = new WebSocket(`${base}/room/${rc}`), log = []; ws.onmessage = (e) => log.push(JSON.parse(e.data)); ws.onopen = () => ws.send(JSON.stringify({ type: "join", name })); return { ws, log }; };
+  const listed = async () => { pb.send(JSON.stringify({ type: "list" })); await sleep(600); return pbl.findLast((m) => m.type === "rooms").rooms.some((r) => r.code === rc); };
+  const p1 = mk("E1"), p2 = mk("E2"); await sleep(1200);
+  assert.ok(await listed(), `${how}: room listed with two players`);
+  if (how === "leave") {
+    for (const q of [p1, p2]) q.ws.send(JSON.stringify({ type: "leave" })); await sleep(1000);
+    assert.ok(!(await listed()), "everyone Left: room deleted at once");
+  } else {
+    for (const q of [p1, p2]) q.ws.send(JSON.stringify({ type: "deal" })); await sleep(500); // whoever is dealer starts a round, so a surviving room shows phase "voting"
+    p1.ws.close(); await sleep(600);
+    assert.ok(await listed(), "one player gone: room stays");
+    p2.ws.close(); await sleep(1500);
+    assert.ok(!(await listed()), "nobody connected: no longer listed");
+    const back = mk("E3"); await sleep(1500); // refresh inside the grace finds the same room
+    assert.equal(back.log.findLast((m) => m.type === "state")?.phase, "voting", "rejoin inside the grace keeps the room");
+    back.ws.close(); await sleep(1000);
+    await sleep(GRACE + 12_000); // grace + registry sweep
+    const late = mk("E4"); await sleep(1500);
+    assert.equal(late.log.findLast((m) => m.type === "state")?.phase, "waiting", "after the grace the room was wiped (fresh room)");
+    late.ws.send(JSON.stringify({ type: "leave" })); await sleep(800);
+  }
+  const w = new WebSocket(`${base}/room/${rc}`), wl = []; w.onmessage = (e) => wl.push(JSON.parse(e.data)); await new Promise((r) => (w.onopen = r));
+  w.send(JSON.stringify({ type: "watch" })); await sleep(700);
+  assert.ok(wl.some((m) => m.type === "error" && m.code === "noroom"), `${how}: re-watching gives noroom`);
+}
+await lifecycle("leave");
+await lifecycle("close");
 pb.close();
 console.log("e2e ok, room", code);
 process.exit(0);

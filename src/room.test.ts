@@ -1,7 +1,8 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { MAX_ROUNDS } from "./limits.ts";
-import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
+import { GRACE_MS, MAX_ROUNDS } from "./limits.ts";
+import { markEmpty, probeDue, reserve, type Rooms } from "./registry.ts";
+import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, roomEnds, stats, unwatch, view, vote, watch } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -247,3 +248,13 @@ assert.ok(deal(full, full.dealer) && full.round === MAX_ROUNDS && full.history.l
 full.players.forEach((p) => (p.vote = "110")); full.phase = "revealed";
 assert.ok(!deal(full, full.dealer) && full.round === MAX_ROUNDS && full.phase === "revealed", "round 201 is refused");
 assert.ok(fits(full), `full room with full history fits ${JSON.stringify(full).length} bytes`);
+
+// empty-room decision: players left keep; spectators only delete; nobody: Leave deletes now, a closed socket gets the grace
+const er = newRoom(); join(er, "a", "A"); join(er, "b", "B"); watch(er, "s", "S");
+leave(er, "a"); assert.equal(roomEnds(er, false), "keep", "a player remains");
+leave(er, "b"); assert.equal(roomEnds(er, false), "delete", "spectators only: delete now");
+unwatch(er, "s"); assert.equal(roomEnds(er, true), "delete", "explicit Leave: delete now");
+assert.equal(roomEnds(er, false), "grace", "socket closed, nobody left: grace");
+const rg: Rooms = {}; reserve(rg, "ABCDE", 1000, undefined, { players: 2 }); markEmpty(rg, "ABCDE", 2000);
+assert.ok(rg.ABCDE.empty === 2000 && !probeDue(rg.ABCDE, 2000 + GRACE_MS - 1) && probeDue(rg.ABCDE, 2000 + GRACE_MS), "probe after the grace");
+reserve(rg, "ABCDE", 3000); assert.equal(rg.ABCDE.empty, undefined, "a rejoin clears the mark");

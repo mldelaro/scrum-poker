@@ -9,6 +9,7 @@ export const MAX_ROOM_BYTES = 32_768; // persisted room JSON (20 players + 30 sp
 export const TTL_MS = 7 * D; // every stored record: hard max age from creation
 export const IDLE_MS = 2 * D; // a room with no client message/join/leave this long is deleted
 export const RESERVE_MS = 10 * 60_000; // a reserved room that never got a player frees its slot after this
+export const GRACE_MS = 30_000; // a room whose last player's socket closed (no Leave) is kept this long so a refresh/reconnect finds it
 export const SWEEP_MS = H; // registry alarm cadence while anything is stored
 export const TOUCH_MS = 60_000; // persist/report room activity at most this often
 export const MAX_REGISTRY_ROOMS = 2 * MAX_ROOMS; // entries kept (live + expired awaiting sweep); oldest evicted beyond this

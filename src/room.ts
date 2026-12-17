@@ -46,6 +46,11 @@ export function leave(room: Room, id: string): Player | undefined {
   return gone;
 }
 
+/** What to do once someone has been removed. Rule: players left -> keep. No players: spectators present -> delete now (they are closed);
+ * nobody at all -> delete now after an explicit Leave, else keep for GRACE_MS (socket closed: refresh or network drop) and let the registry sweep delete it. */
+export const roomEnds = (room: Room, explicit: boolean): "keep" | "delete" | "grace" =>
+  room.players.length ? "keep" : room.spectators?.length || explicit ? "delete" : "grace";
+
 /** Rooms stored by older versions: spectators were bare ids. */
 export function fix(room: Room) {
   room.phase ??= "waiting";

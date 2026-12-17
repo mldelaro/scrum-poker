@@ -3,7 +3,7 @@ import { env } from "void/env";
 import { defineRoom } from "void/ws";
 import { same } from "../../src/same";
 import { Registry } from "../../durable-objects/registry";
-import { clear, cleanName, deal, DECK, fits, fix, hover, join, leave, MAX_ROUNDS, newRoom, react, REACTIONS, reveal, roomExpiry, unwatch, view, vote, watch, type Room } from "../../src/room";
+import { clear, cleanName, deal, DECK, fits, fix, hover, join, leave, MAX_ROUNDS, newRoom, react, REACTIONS, reveal, roomEnds, roomExpiry, unwatch, view, vote, watch, type Room } from "../../src/room";
 import { MAX_BUCKETS, MAX_SOCKETS, TOUCH_MS } from "../../src/limits";
 
 const Card = z.enum(DECK);
@@ -56,7 +56,7 @@ const report = (code: string, room: Room) =>
   (room.players.length ? Registry.get("all").set(code, { players: room.players.length, spectators: room.spectators?.length ?? 0, phase: room.phase, round: room.round }) : Registry.get("all").remove(code)).catch(() => {});
 
 // Removes a player or spectator now (Leave button or socket close), hands off dealer, tells the rest. Safe to call twice.
-async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0], id: string) {
+async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0], id: string, explicit = false) {
   buckets.delete(id);
   const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
   if (!room) return;
@@ -65,7 +65,13 @@ async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]
   if (!gone && !unwatch(room, id)) return;
   room.active = Date.now(); // leaving counts as activity
   const rest = [...ctx.room.getConnections()].filter((c) => c.id !== id);
-  if (!room.players.length) {
+  const end = roomEnds(room, explicit);
+  if (end === "grace") { // keep the (player-less) room GRACE_MS for a refresh; the registry sweep deletes it if nobody is back
+    rooms.set(ctx.id, room);
+    await ctx.storage.put("room", room);
+    return void (await Registry.get("all").empty(ctx.params.code!).catch(() => {}));
+  }
+  if (end === "delete") {
     rooms.delete(ctx.id);
     touched.delete(ctx.id);
     await ctx.storage.deleteAll();
@@ -85,14 +91,15 @@ async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]
 
 type Hook = Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0];
 // Deletes the room completely: tells everyone why, closes their sockets (except `keep`), wipes storage and the registry entry.
-async function wipe(ctx: Hook, reason: "pitboss" | "idle" | "ttl", keep?: string) {
+// sweep = called by the registry alarm: the registry drops the entry itself (calling back into it while its alarm runs would deadlock).
+async function wipe(ctx: Hook, reason: "pitboss" | "idle" | "ttl", keep?: string, sweep = false) {
   rooms.delete(ctx.id);
   touched.delete(ctx.id);
   await ctx.storage.deleteAll();
   const all = [...ctx.room.getConnections()].filter((c) => c.id !== keep);
   await Promise.all(all.map((c) => c.send({ type: "closed", reason }).catch(() => {})));
   await Promise.all(all.map((c) => { buckets.delete(c.id); return c.close(1000, "closed"); }));
-  await Registry.get("all").remove(ctx.params.code!).catch(() => {});
+  if (!sweep) await Registry.get("all").remove(ctx.params.code!).catch(() => {});
 }
 
 export default defineRoom({
@@ -162,7 +169,7 @@ export default defineRoom({
     }
 
     if (msg.type === "leave") {
-      await drop(ctx, me.id);
+      await drop(ctx, me.id, true);
       return me.close(1000, "left");
     }
 
@@ -199,10 +206,15 @@ export default defineRoom({
     const { request } = ctx;
     if (request.method !== "POST" || request.headers.get("cf-connecting-ip") || !(await same(request.headers.get("x-pitboss") ?? "", String(env.PIT_BOSS_PASSWORD)))) return new Response("Not found", { status: 404 });
     const why = request.headers.get("x-reason");
+    if (why === "empty") { // registry sweep after the grace: delete only when no socket is connected (also clears ghosts left by a missed close event)
+      if ([...ctx.room.getConnections()].length) return new Response("alive", { status: 409 });
+      await wipe(ctx, "idle", undefined, true);
+      return new Response("closed", { status: 200 });
+    }
     if (why === "idle" || why === "ttl") { // registry sweep: only delete what is really expired by the room's own record
       const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
       if (room && !roomExpiry(room)) return new Response("alive", { status: 409 });
-      await wipe(ctx, why);
+      await wipe(ctx, why, undefined, true);
       return new Response("closed", { status: 200 });
     }
     await wipe(ctx, "pitboss");

@@ -181,7 +181,8 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .bar button { text-transform:none; font-weight:700; font-size:1rem; padding:6px 12px; color:#fffd; background:#ffffff14; border:2px solid #fff4; box-shadow:none; }
 .bar button:hover:not(:disabled) { transform:none; background:#ffffff26; border-color:#fff9; }
 .bar button:active:not(:disabled) { transform:none; box-shadow:none; }
-.chip { display:inline-flex; align-items:center; gap:10px; }
+.chip { display:inline-flex; align-items:center; gap:8px; }
+.chip button { display:inline-flex; padding:6px; }
 .chip .code { font-size:1.5rem; line-height:1.2; }
 .copied { padding:1px 8px; font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:#fff; background:#1f7a3a; border:2px solid #7be39a; }
 .pop .dtag { color:var(--gold); font-size:.8em; text-transform:uppercase; }
