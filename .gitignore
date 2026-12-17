@@ -1,0 +1,23 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+*.tsbuildinfo
+
+# Void and Cloudflare local state (generated; .void also holds a local dev token)
+.void
+.wrangler
+.cloudflare
+.void-wrangler.jsonc
+
+# Environment and secrets (never commit; .env.example is the shareable template)
+.env
+.env.*
+!.env.example
+
+# Editor and IDE files
+.idea/
+
+# OS files
+.DS_Store

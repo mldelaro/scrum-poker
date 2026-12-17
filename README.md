@@ -1,2 +1,102 @@
-# scrum-poker
-A lightweight Scrum poker app for blind story-point estimation—keeping agile teams unbiased until everyone votes.
+# Scrum Poker
+
+<!-- TABLE OF CONTENTS -->
+<details>
+<summary>Table of Contents</summary>
+
+1. [About The Project](#about-the-project)
+   - [Built With](#built-with)
+2. [Getting Started](#getting-started)
+   - [Requirements](#requirements)
+   - [Run Locally](#run-locally)
+   - [Deploy by Hand](#deploy-by-hand)
+
+</details>
+
+<!-- ABOUT THE PROJECT -->
+## About The Project
+
+[![GitHub][github-shield]][github-url]
+[![Live Site][site-shield]][site-url]
+
+A lightweight Scrum poker app for blind story-point estimation, keeping agile teams unbiased until everyone votes.
+
+The app runs on ASU Vibe Hosting at [scrum-poker.void.asu.edu][site-url], behind ASU sign-in (Cloudflare Access). Today it is a splash page only.
+
+[Back to top](#scrum-poker)
+
+<!-- BUILT WITH -->
+## Built With
+- [![Void](https://img.shields.io/badge/void-000000.svg?style=for-the-badge)](https://void.cloud/)
+- [![React](https://img.shields.io/badge/react-%2320232a.svg?style=for-the-badge&logo=react&logoColor=%2361DAFB)](https://react.dev/)
+- [![Vite](https://img.shields.io/badge/vite-%23646CFF.svg?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
+- [![TypeScript](https://img.shields.io/badge/typescript-%23007ACC.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+- [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare%20Workers-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
+- [![NodeJS](https://img.shields.io/badge/node.js-6DA55F?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org/)
+- [![pnpm](https://img.shields.io/badge/pnpm-%234a4a4a.svg?style=for-the-badge&logo=pnpm&logoColor=f69220)](https://pnpm.io/)
+
+### Suggested Dev Tools
+- [![IntelliJ IDEA](https://img.shields.io/badge/IntelliJIDEA-000000.svg?style=for-the-badge&logo=intellij-idea&logoColor=white)](https://www.jetbrains.com/idea/)
+- [![Visual Studio Code](https://img.shields.io/badge/Visual%20Studio%20Code-0078d7.svg?style=for-the-badge&logo=visual-studio-code&logoColor=white)](https://code.visualstudio.com/)
+- Void CLI docs, shipped with the package after install: `node_modules/void/docs/` (start with `guide/quickstart.md` and `reference/cli.md`)
+
+[Back to top](#scrum-poker)
+
+<!-- GETTING STARTED -->
+## Getting Started
+
+### Requirements
+- NodeJS 24.22 or newer on the 24 line (see `.node-version`). Void 1.4 does not run on Node 25.
+  ```shell
+  brew install node@24
+  export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
+  ```
+- pnpm, through Corepack: `corepack enable`
+- [just](https://github.com/casey/just), the command runner for the recipes in `justfile`: `brew install just`. Run `just` with no arguments to list the recipes.
+- An ASU login with access to the `scrum-poker` project on ASU Vibe Hosting
+
+If `pnpm` fails with an HTTP 500 from `jfrog-cloud.devops.asu.edu`, your `~/.npmrc` points at the ASU Artifactory mirror and the mirror is failing. Move `~/.npmrc` aside for the install, then put it back.
+
+### Run Locally
+1. Install dependencies, then allow Void's postinstall script (`void prepare`) to run:
+```shell
+pnpm install
+pnpm approve
+```
+2. Start the dev server:
+```shell
+just local # runs pnpm dev
+```
+The splash page is served at `http://localhost:5173/`.
+
+3. Check types and build before committing:
+```shell
+pnpm exec tsc --noEmit
+pnpm build
+```
+
+### Deploy by Hand
+Deploys run from your machine. ASU Vibe Hosting does not enable managed GitHub builds, so pushing to GitHub does not deploy.
+
+1. Connect to the platform once per checkout:
+```shell
+pnpm exec void connect https://void.services.asu.edu
+```
+2. Deploy:
+```shell
+just deploy # runs pnpm exec void deploy --platform void --project scrum-poker
+```
+3. Confirm the project is still protected by ASU sign-in:
+```shell
+pnpm exec void project zero-trust status
+```
+`Effective` should read `protected`.
+
+On macOS, the first CLI run under a new Node binary asks for access to the Void login stored in your keychain. Allow it, or run `pnpm exec void account login` again.
+
+[Back to top](#scrum-poker)
+
+[github-shield]: https://img.shields.io/badge/github-%23121011.svg?style=for-the-badge&logo=github&logoColor=white
+[github-url]: https://github.com/mldelaro/scrum-poker
+[site-shield]: https://img.shields.io/badge/void.asu.edu-8C1D40.svg?style=for-the-badge
+[site-url]: https://scrum-poker.void.asu.edu/
