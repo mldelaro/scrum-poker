@@ -169,17 +169,19 @@ export default function Room() {
       {state?.phase === "voting" ? (
         <div key={state.round} className="hand" role="group" aria-label="Your cards">
           {DECK.map((c, i) => (
-            <button key={c} aria-pressed={mine === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`} style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)`, "--i": i } as React.CSSProperties : { "--i": i } as React.CSSProperties}
+            <div key={c} className={`hand-deal${drag?.card === c ? " up" : ""}`} style={{ "--i": i } as React.CSSProperties}><div className="hand-idle" style={{ "--i": i } as React.CSSProperties}>
+            <button aria-pressed={mine === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`} style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)` } : undefined}
               onPointerEnter={() => hover(c)} onFocus={() => hover(c)} onPointerLeave={() => hover(null)} onBlur={() => hover(null)}
               className={`card${drag?.card === c ? " dragging" : ""}`}
               onPointerDown={onDown} onPointerMove={(e) => onMove(e, c)} onPointerUp={(e) => onUp(e, c)} onPointerCancel={(e) => onUp(e, c)}
               onClick={() => !dropped.current && pick(c)}>{label(c)}</button>
+            </div></div>
           ))}
         </div>
       ) : state && (
         // Stacked deck; hover or focus fans it out to preview the faces (not selectable).
         <div key={`${state.round}-${state.phase}`} className="deck" tabIndex={0} role="group" aria-label={`Deck of ${DECK.length} cards: ${DECK.map(label).join(", ")}. Not dealt yet.`}>
-          {DECK.map((c, i) => <div key={c} className="dc" style={{ "--i": i } as React.CSSProperties} aria-hidden><span>{label(c)}</span></div>)}
+          {DECK.map((c, i) => <div key={c} className="dc" style={{ "--i": i } as React.CSSProperties} aria-hidden><div className="dc-face" style={{ "--i": i } as React.CSSProperties}><span>{label(c)}</span></div></div>)}
         </div>
       )}
 
