@@ -99,14 +99,12 @@ const an = client("Anon"); an.ws.onopen = () => an.send({ type: "watch" }); awai
 assert.deepEqual(a.last().spectators.map((x) => x.name), ["Spec", null], "second spectator is anonymous");
 sp.send({ type: "vote", card: "5" }); sp.send({ type: "deal" }); sp.send({ type: "clear" }); sp.send({ type: "reveal" }); sp.send({ type: "hover", card: "5" }); await sleep(300);
 assert.ok(a.last().players.every((p) => !p.voted) && a.last().phase === "voting" && a.last().dealer === a.last().you && !a.log.some((m) => m.type === "hover" && m.playerId === sp.last().you), "spectator cannot vote/deal/clear/reveal/hover");
-sp.send({ type: "react", emoji: "🎉" }); await sleep(300);
-assert.ok(a.log.some((m) => m.type === "react" && m.playerId === sp.last().you && m.emoji === "🎉"), "player sees the spectator's reaction");
-assert.ok(b.log.some((m) => m.type === "react" && m.playerId === sp.last().you), "other player sees it too");
-for (let i = 0; i < 6; i++) sp.send({ type: "react", emoji: "🔥" }); await sleep(300);
-assert.ok(a.log.filter((m) => m.type === "react" && m.playerId === sp.last().you).length <= 5, "spectator react is rate limited");
+const spid = sp.last().you;
+for (let i = 0; i < 3; i++) sp.send({ type: "react", emoji: "🎉" }); await sleep(400);
+assert.ok(![a, b, sp].some((c) => c.log.some((m) => m.type === "react" && m.playerId === spid)), "spectator react is ignored");
+assert.ok(sp.ws.readyState === 1 && a.last().spectators.length === 2, "spectator stays connected after a refused react");
 
-
-// react: broadcast to everyone (spectator too), fixed set only (invalid emoji: unit test; the schema closes such a socket)
+// react: players broadcast to everyone (spectators see them), fixed set only (invalid emoji: unit test; the schema closes such a socket)
 const rx = (c) => c.log.filter((m) => m.type === "react");
 const rb = rx(a).length;
 b.send({ type: "react", emoji: "🎉" }); await sleep(300);

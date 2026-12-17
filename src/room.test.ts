@@ -117,8 +117,7 @@ assert.ok(watch(w, "anon") && watch(w, "blank", "  ") && w.spectators!.slice(1).
 deal(w, "a");
 assert.ok(!vote(w, "s0", "5") && !hover(w, "s0", "5") && !deal(w, "s0") && !clear(w, "s0") && !reveal(w, "s0"), "spectator cannot vote/hover/deal/clear/reveal");
 assert.ok(w.dealer === "a" && w.players.length === 2 && !w.players.some((p) => p.vote));
-assert.ok(react(w, "s0", "🎉", t0)?.playerId === "s0" && !react(w, "ghost", "🎉", t0), "spectator can react, strangers cannot");
-assert.deepEqual([1, 2, 3].map(() => !!react(w, "s0", "🔥", t0)), [true, true, false], "spectators share the react limiter");
+assert.ok(!react(w, "s0", "🎉", t0) && !react(w, "ghost", "🎉", t0), "spectators and strangers cannot react");
 leave(w, "a");
 assert.equal(w.dealer, "b", "spectator never becomes dealer");
 assert.deepEqual(view(w, "b").spectators.map((s) => s.name), ["Sam", null, null]);

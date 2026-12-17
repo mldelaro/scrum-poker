@@ -23,6 +23,9 @@ export default function Room() {
   const [error, setError] = useState("");
   const [mine, setMine] = useState<Card | null>(null);
   const [copied, setCopied] = useState(false);
+  const [eye, setEye] = useState(false); // spectator popover
+  const eyeBox = useRef<HTMLSpanElement>(null);
+  const eyeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [spec, setSpec] = useState(false); // spectator: watches only
   const [reacts, setReacts] = useState<Record<string, { emoji: string; seq: number }>>({});
   const [blaze, setBlaze] = useState({ k: 0, on: false });
@@ -186,7 +189,29 @@ export default function Room() {
     setState(null);
     setTimeout(() => location.assign("/"), 250);
   };
-  const copy = () => navigator.clipboard?.writeText(location.href.split("?")[0]).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  // Copies the invite link. Fallback for no/blocked Clipboard API: select a hidden input and execCommand.
+  const copy = async () => {
+    const url = `${location.origin}/r/${code}`;
+    let ok = false;
+    try { await navigator.clipboard.writeText(url); ok = true; } catch {
+      const i = document.createElement("input");
+      i.value = url; i.setAttribute("readonly", ""); i.style.cssText = "position:fixed;left:-9999px;opacity:0";
+      document.body.appendChild(i); i.select();
+      try { ok = document.execCommand("copy"); } catch { /* stays false */ }
+      i.remove();
+    }
+    if (ok) { setCopied(true); clearTimeout(copyTimer.current); copyTimer.current = setTimeout(() => setCopied(false), 1500); }
+  };
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Popover: hover or click opens; Escape, outside click, or leaving (after a short delay, so the pointer can cross the gap) closes.
+  const eyeOpen = () => { clearTimeout(eyeTimer.current); setEye(true); };
+  const eyeShut = () => { clearTimeout(eyeTimer.current); eyeTimer.current = setTimeout(() => setEye(false), 200); };
+  useEffect(() => {
+    if (!eye) return;
+    const out = (e: PointerEvent) => { if (!eyeBox.current?.contains(e.target as Node)) setEye(false); };
+    document.addEventListener("pointerdown", out);
+    return () => document.removeEventListener("pointerdown", out);
+  }, [eye]);
 
   if (name === null) return null;
   if (!name && !spec) {
@@ -230,15 +255,38 @@ export default function Room() {
   return (
     <main>
       <h1>Scrum <span>Poker</span></h1>
-      <div className="panel row">
-        <span>Room <span className="code">{code}</span></span>
-        <button className="alt" onClick={copy}>{copied ? "Copied!" : "Copy link"}</button>
-        {state && <span>Round {state.round}</span>}
-        {state && state.spectators.length > 0 && <span>{state.spectators.length} watching</span>}
+      <div className="panel row bar">
+        <button className="chip" onClick={copy} aria-label={`Room code ${code}. Copy invite link`}>
+          <span className="code" aria-hidden>{code}</span>
+          {copied ? <b className="copied" aria-hidden>Copied!</b> : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="1" /><path d="M5 15V5h10" /></svg>}
+        </button>
+        <span className="sr-only" role="status" aria-live="polite">{copied ? "Copied! Invite link copied to clipboard" : ""}</span>
+        {state && <span className="count">{state.players.length} {state.players.length === 1 ? "player" : "players"}</span>}
+        {state && state.spectators.length > 0 && (
+          <span className="eye" ref={eyeBox} onPointerEnter={(e) => e.pointerType === "mouse" && eyeOpen()} onPointerLeave={(e) => e.pointerType === "mouse" && eyeShut()}
+            onKeyDown={(e) => { if (e.key === "Escape" && eye) { setEye(false); eyeBox.current?.querySelector("button")?.focus(); } }}>
+            <button className="pill" aria-expanded={eye} aria-controls="watchers" aria-label={`${state.spectators.length} watching`} onClick={() => (eye ? setEye(false) : eyeOpen())}>
+              <span aria-hidden>👁 {state.spectators.length}</span>
+            </button>
+            {eye && (
+              <div id="watchers" className="pop" role="group" aria-label="Watching">
+                <ul>{state.spectators.map((x) => <li key={x.id} className={x.name ? "" : "anon"}>{x.name ?? "Anonymous"}{x.id === state.you ? " (you)" : ""}</li>)}</ul>
+              </div>
+            )}
+          </span>
+        )}
         <button className="alt leave" onClick={leave}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M9 4H4v16h5M16 8l4 4-4 4M20 12H9" /></svg> Leave</button>
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
+      {state && (
+        <p className="strip" role="status" aria-live="polite">
+          <b>Round {state.round}</b>
+          <span>{state.phase === "waiting" ? "Waiting for the dealer to deal"
+            : state.phase === "voting" ? `${voted}/${total} voted${total > 0 && voted === total ? " · Waiting for the dealer to reveal" : ""}`
+            : `Revealed${state.stats?.average != null ? ` · avg ${state.stats.average}` : ""}${grouped?.consensus ? " · Consensus!" : ""}`}</span>
+        </p>
+      )}
       {blaze.on && <div key={blaze.k} className="blaze" aria-hidden />}
 
       {grouped && state ? (
@@ -325,7 +373,7 @@ export default function Room() {
           {state.phase !== "waiting" && <button className="danger" onClick={() => sock.current?.send({ type: "clear" })}>Clear all picks</button>}
         </div>
       )}
-      {state && (
+      {state && !spec && (
         <div className="row reacts" role="group" aria-label="Send a reaction" style={{ justifyContent: "center" }}>
           {REACTIONS.map((e) => <button key={e} className="alt react" aria-label={`React ${e}`} onClick={() => sock.current?.send({ type: "react", emoji: e })}>{e}</button>)}
         </div>
@@ -333,14 +381,6 @@ export default function Room() {
 
       <p className="status tip" role="status" aria-live="polite">{tip}</p>
 
-      {state && state.spectators.length > 0 && (
-        <section className="panel" aria-labelledby="watching">
-          <h2 id="watching">Watching ({state.spectators.length})</h2>
-          <ul className="gallery">
-            {state.spectators.map((x) => <li key={x.id} className={x.name ? "" : "anon"}><span className="nm">{x.name ?? "Anonymous"}{x.id === state.you ? " (you)" : ""}{bubble(x.id)}</span></li>)}
-          </ul>
-        </section>
-      )}
       <div className="toasts" aria-hidden>{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
       <div className="sr-only" style={{ position: "absolute", left: -9999 }} role="status">{toasts.at(-1)?.text}</div>
     </main>

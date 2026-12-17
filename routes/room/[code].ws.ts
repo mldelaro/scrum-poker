@@ -170,12 +170,13 @@ export default defineRoom({
     const spectator = room.spectators?.some((s) => s.id === me.id);
     if (!player && !spectator) return me.send({ type: "error", code: "rejoin" });
 
-    if (msg.type === "react") { // players and spectators
+    if (!player) return; // spectators watch only: no votes, hovers or reactions
+
+    if (msg.type === "react") {
       const r = react(room, me.id, msg.emoji);
       if (r) await hub.broadcast(r);
       return;
     }
-    if (!player) return; // spectators can do nothing else
 
     if (msg.type === "hover") {
       const h = hover(room, me.id, msg.card); // not persisted: cosmetic only. Others learn that it moved, never which card.

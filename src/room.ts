@@ -9,8 +9,8 @@ export { MAX_PLAYERS, MAX_SPECTATORS };
 
 export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number } };
 export type Phase = "waiting" | "voting" | "revealed";
-/** name null = anonymous. rt/rseq: react limiter, same as Player. */
-export type Spectator = { id: string; name: string | null; rseq?: number; rt?: { n: number; at: number } };
+/** name null = anonymous. */
+export type Spectator = { id: string; name: string | null };
 export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; spectators?: Spectator[]; created?: number; active?: number };
 
 export const newRoom = (now = Date.now()): Room => ({ players: [], dealer: null, phase: "waiting", round: 1, created: now, active: now });
@@ -67,9 +67,9 @@ export function unwatch(room: Room, id: string): boolean {
   return true;
 }
 
-/** Players, dealer and spectators, any phase. Fixed emoji set, 1/s refill with burst 3. Returns the broadcast message or null. */
+/** Players and dealer only (spectators cannot react), any phase. Fixed emoji set, 1/s refill with burst 3. Returns the broadcast message or null. */
 export function react(room: Room, id: string, emoji: Reaction, now = Date.now()) {
-  const p = room.players.find((p) => p.id === id) ?? room.spectators?.find((s) => s.id === id);
+  const p = room.players.find((p) => p.id === id);
   if (!p || !REACTIONS.includes(emoji)) return null;
   const rt = p.rt ?? { n: 3, at: now };
   rt.n = Math.min(3, rt.n + (now - rt.at) / 1000);

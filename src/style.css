@@ -160,8 +160,6 @@ input[aria-invalid="true"] { border-color:#ff6b6b; }
 .role-card h2 { margin:0; color:var(--gold); text-shadow:2px 2px 0 #000; }
 .role-card p { margin:0; flex:1; }
 .check { display:flex; align-items:center; gap:8px; font-weight:700; } .check input { width:1.2em; height:1.2em; accent-color:var(--gold); }
-.gallery { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px 22px; } .gallery .anon { font-style:italic; opacity:.85; }
-.gallery .nm .bubble { top:-30px; left:100%; }
 input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
 
 /* Cue that more cards sit behind "?": two card edges peek out up and to the right. Hidden while the fan is open. */
@@ -174,6 +172,25 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .card.back.mine { animation:none; position:relative; }
 .pip { position:absolute; top:-9px; left:-9px; min-width:26px; padding:0 4px; font-size:.95rem; line-height:1.4; color:var(--ink); background:var(--gold); border:2px solid #000; box-shadow:2px 2px 0 #000; }
 .hand .slot { width:78px; height:110px; opacity:.35; font-size:2rem; font-weight:900; }
-.leave { margin-left:auto; display:inline-flex; align-items:center; gap:6px; }
-.gallery .nm, .vrow.none .name { font-size:1.15rem; }
+.vrow.none .name { font-size:1.15rem; }
 .hand.settled .hand-deal { animation:none; }
+
+/* Header: quiet utility controls (code chip, watcher pill, Leave) so the game state is the loudest thing on screen. */
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.bar { position:relative; z-index:20; }
+.bar button { text-transform:none; font-weight:700; font-size:1rem; padding:6px 12px; color:#fffd; background:#ffffff14; border:2px solid #fff4; box-shadow:none; }
+.bar button:hover:not(:disabled) { transform:none; background:#ffffff26; border-color:#fff9; }
+.bar button:active:not(:disabled) { transform:none; box-shadow:none; }
+.chip { display:inline-flex; align-items:center; gap:10px; }
+.chip .code { font-size:1.5rem; line-height:1.2; }
+.copied { padding:1px 8px; font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:#fff; background:#1f7a3a; border:2px solid #7be39a; }
+.count { font-weight:700; }
+.eye { position:relative; display:inline-block; }
+.pop { position:absolute; top:100%; left:0; min-width:180px; max-width:260px; margin-top:6px; padding:8px 12px; background:var(--felt); border:2px solid #fff6; box-shadow:0 6px 18px #000a; }
+.pop::before { content:""; position:absolute; left:0; right:0; top:-8px; height:8px; } /* hover bridge across the gap */
+.pop ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
+.pop li { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .pop .anon { font-style:italic; opacity:.85; }
+.bar button.leave { margin-left:auto; display:inline-flex; align-items:center; gap:6px; background:transparent; color:#fff9; border-color:#fff3; text-transform:uppercase; font-size:.9rem; }
+.bar button.leave:hover:not(:disabled), .bar button.leave:focus-visible { color:#ff8a8a; border-color:#ff6b6b; background:#ff6b6b22; }
+.strip { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:baseline; margin:12px 0 0; padding:6px 14px; background:#0007; border-left:6px solid var(--gold); font-weight:700; }
+.strip b { color:var(--gold); text-transform:uppercase; letter-spacing:.06em; }
