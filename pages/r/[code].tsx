@@ -103,7 +103,7 @@ export default function Room() {
       } else if (m.type === "closed") {
         left.current = true; // no rejoin: the room is gone
         s.close();
-        location.assign("/?closed=pitboss");
+        location.assign(`/?closed=${m.reason}`);
       } else if (m.type === "error") {
         if (left.current) return;
         if (m.code === "rejoin") enter();
@@ -189,7 +189,7 @@ export default function Room() {
     : (me?.voted ? "Card played. You can change it until the reveal" : "Pick a card (drag it to your seat or click it)") + (isDealer ? `. Reveal when everyone's in (${voted}/${total} played)` : "");
 
   const cardBtn = (c: Card) => (
-    <button key={c} aria-pressed={picked === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`} style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)` } : undefined}
+    <button key={c} aria-pressed={picked === c} aria-label={c === "coffee" ? "Coffee break" : c === "?" ? "Card ?, more cards behind it" : `Card ${c}`} style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)` } : undefined}
       onPointerEnter={() => hover(c)} onFocus={() => hover(c)} onPointerLeave={() => hover(null)} onBlur={() => hover(null)}
       className={`card${drag?.card === c ? " dragging" : ""}`}
       onPointerDown={onDown} onPointerMove={(e) => onMove(e, c)} onPointerUp={(e) => onUp(e, c)} onPointerCancel={(e) => onUp(e, c)}

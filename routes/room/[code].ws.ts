@@ -3,7 +3,8 @@ import { env } from "void/env";
 import { defineRoom } from "void/ws";
 import { same } from "../../src/same";
 import { Registry } from "../../durable-objects/registry";
-import { clear, cleanName, deal, DECK, fix, hover, join, leave, MAX_PLAYERS, MAX_SPECTATORS, newRoom, react, REACTIONS, reveal, unwatch, view, vote, watch, type Room } from "../../src/room";
+import { clear, cleanName, deal, DECK, fits, fix, hover, join, leave, newRoom, react, REACTIONS, reveal, roomExpiry, unwatch, view, vote, watch, type Room } from "../../src/room";
+import { MAX_BUCKETS, MAX_SOCKETS, TOUCH_MS } from "../../src/limits";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
@@ -22,7 +23,7 @@ const Server = z.union([
   z.looseObject({ type: z.literal("state") }),
   z.object({ type: z.literal("hover"), playerId: z.string(), on: z.boolean(), seq: z.number() }),
   z.object({ type: z.literal("react"), playerId: z.string(), emoji: z.enum(REACTIONS), seq: z.number() }),
-  z.object({ type: z.literal("closed"), reason: z.literal("pitboss") }),
+  z.object({ type: z.literal("closed"), reason: z.enum(["pitboss", "idle", "ttl", "tables"]) }),
   z.object({ type: z.literal("note"), kind: z.enum(["join", "leave", "dealer"]), name: z.string() }),
   z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom"]) }),
 ]);
@@ -35,6 +36,7 @@ const buckets = new Map<string, { tokens: number; at: number; hoverAt: number }>
 
 function allow(connId: string, hover: boolean) {
   const now = Date.now();
+  if (buckets.size >= MAX_BUCKETS && !buckets.has(connId)) buckets.delete(buckets.keys().next().value!); // oldest out
   const b = buckets.get(connId) ?? { tokens: 30, at: now, hoverAt: 0 };
   buckets.set(connId, b);
   b.tokens = Math.min(30, b.tokens + ((now - b.at) / 1000) * 20); // 20 msgs/s, burst 30
@@ -49,6 +51,7 @@ function allow(connId: string, hover: boolean) {
 }
 
 // Tells the registry (pit boss list) about this room. Best effort: a registry hiccup must not break the game.
+const touched = new Map<string, number>(); // last time activity was persisted/reported (throttle)
 const report = (code: string, room: Room) =>
   (room.players.length ? Registry.get("all").set(code, { players: room.players.length, spectators: room.spectators?.length ?? 0, phase: room.phase, round: room.round }) : Registry.get("all").remove(code)).catch(() => {});
 
@@ -60,9 +63,11 @@ async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]
   const before = room.dealer;
   const gone = leave(room, id);
   if (!gone && !unwatch(room, id)) return;
+  room.active = Date.now(); // leaving counts as activity
   const rest = [...ctx.room.getConnections()].filter((c) => c.id !== id);
   if (!room.players.length) {
     rooms.delete(ctx.id);
+    touched.delete(ctx.id);
     await ctx.storage.deleteAll();
     await report(ctx.params.code!, room);
     return void (await Promise.all(rest.map((c) => c.close(1000, "ended")))); // only spectators can be left
@@ -78,16 +83,34 @@ async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]
   await Promise.all(rest.map((c) => c.send(view(room, c.id))));
 }
 
+type Hook = Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0];
+// Deletes the room completely: tells everyone why, closes their sockets (except `keep`), wipes storage and the registry entry.
+async function wipe(ctx: Hook, reason: "pitboss" | "idle" | "ttl", keep?: string) {
+  rooms.delete(ctx.id);
+  touched.delete(ctx.id);
+  await ctx.storage.deleteAll();
+  const all = [...ctx.room.getConnections()].filter((c) => c.id !== keep);
+  await Promise.all(all.map((c) => c.send({ type: "closed", reason }).catch(() => {})));
+  await Promise.all(all.map((c) => { buckets.delete(c.id); return c.close(1000, "closed"); }));
+  await Registry.get("all").remove(ctx.params.code!).catch(() => {});
+}
+
 export default defineRoom({
   messages: { client: Client, server: Server },
   onBeforeConnect(ctx) {
     if (!/^[A-Z0-9]{5}$/.test(ctx.params.code ?? "")) return new Response("Bad room code", { status: 404 });
-    if ([...ctx.room.getConnections()].length >= MAX_PLAYERS + MAX_SPECTATORS + 10) return new Response("Room is full", { status: 429 });
+    if ([...ctx.room.getConnections()].length >= MAX_SOCKETS) return new Response("Room is full", { status: 429 });
   },
   async onMessage(ctx, msg) {
     const { connection: me, room: hub } = ctx;
     if (!allow(me.id, msg.type === "hover")) return;
     let room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
+    const now = Date.now();
+    const dead = room && roomExpiry(room, now); // age is checked on every message too, not only by the registry sweep
+    if (dead) {
+      await wipe(ctx, dead, me.id);
+      room = undefined;
+    }
     if (msg.type === "watch" && !room?.players.length) { // never creates a room
       await me.send({ type: "error", code: "noroom" });
       return me.close(1008, "noroom");
@@ -95,13 +118,29 @@ export default defineRoom({
     room ??= newRoom();
     fix(room); // rooms stored by older versions
     rooms.set(ctx.id, room);
+    room.active = now; // any client message counts as activity; persisted at most once a minute
+    if (now - (touched.get(ctx.id) ?? 0) >= TOUCH_MS && room.players.length) {
+      touched.set(ctx.id, now);
+      await ctx.storage.put("room", room);
+      void report(ctx.params.code!, room);
+    }
 
     const sendAll = () => Promise.all([...hub.getConnections()].map((c) => c.send(view(room, c.id))));
-    const save = () => ctx.storage.put("room", room);
+    const save = async () => {
+      if (!fits(room)) throw new Error("room too large"); // unreachable with the player/spectator caps; hard guard
+      touched.set(ctx.id, now);
+      await ctx.storage.put("room", room);
+    };
 
     if (msg.type === "join") {
       const name = cleanName(msg.name);
       if (!name) return me.send({ type: "error", code: "name" });
+      if (!room.players.length && !(await Registry.get("all").reserve(ctx.params.code!).catch(() => false))) { // new room: take one of the 30 slots first
+        rooms.delete(ctx.id);
+        await me.send({ type: "error", code: "full" });
+        await me.send({ type: "closed", reason: "tables" });
+        return me.close(1008, "full");
+      }
       if (!join(room, me.id, name)) {
         await me.send({ type: "error", code: "full" });
         return me.close(1008, "full");
@@ -154,12 +193,14 @@ export default defineRoom({
   async onRequest(ctx) {
     const { request } = ctx;
     if (request.method !== "POST" || request.headers.get("cf-connecting-ip") || !(await same(request.headers.get("x-pitboss") ?? "", String(env.PIT_BOSS_PASSWORD)))) return new Response("Not found", { status: 404 });
-    rooms.delete(ctx.id);
-    await ctx.storage.deleteAll();
-    const all = [...ctx.room.getConnections()];
-    await Promise.all(all.map((c) => c.send({ type: "closed", reason: "pitboss" }).catch(() => {})));
-    await Promise.all(all.map((c) => { buckets.delete(c.id); return c.close(1000, "closed"); }));
-    await Registry.get("all").remove(ctx.params.code!).catch(() => {});
+    const why = request.headers.get("x-reason");
+    if (why === "idle" || why === "ttl") { // registry sweep: only delete what is really expired by the room's own record
+      const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
+      if (room && !roomExpiry(room)) return new Response("alive", { status: 409 });
+      await wipe(ctx, why);
+      return new Response("closed", { status: 200 });
+    }
+    await wipe(ctx, "pitboss");
     return new Response("closed", { status: 200 });
   },
   async onClose(ctx) {

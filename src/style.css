@@ -163,3 +163,9 @@ input[aria-invalid="true"] { border-color:#ff6b6b; }
 .gallery { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px 22px; } .gallery .anon { font-style:italic; opacity:.85; }
 .gallery .nm .bubble { top:-30px; left:100%; }
 input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
+
+/* Cue that more cards sit behind "?": two card edges peek out up and to the right. Hidden while the fan is open. */
+.hand-deal.q::before, .hand-deal.q::after { content:""; position:absolute; z-index:-1; left:0; top:0; width:78px; height:110px; border:3px solid #000; border-radius:8px; background:#d9d2c3; opacity:.8; pointer-events:none; transition:opacity .2s; }
+.hand-deal.q::before { transform:translate(6px, -6px); }
+.hand-deal.q::after { transform:translate(12px, -12px); opacity:.5; }
+.hand-deal.q:hover::before, .hand-deal.q:hover::after, .hand-deal.q:focus-within::before, .hand-deal.q:focus-within::after, .hand-deal.q.up::before, .hand-deal.q.up::after { opacity:0; }

@@ -4,16 +4,22 @@ export type Card = (typeof DECK)[number];
 export const HIDDEN: readonly Card[] = ["34", "55", "110"]; // fanned out from "?" in the hand
 export const REACTIONS = ["👍", "👎", "😂", "🤔", "😮", "🎉", "☕", "🔥"] as const;
 export type Reaction = (typeof REACTIONS)[number];
-export const MAX_PLAYERS = 20;
-export const MAX_SPECTATORS = 30;
+import { IDLE_MS, MAX_PLAYERS, MAX_ROOM_BYTES, MAX_SPECTATORS, TTL_MS } from "./limits.ts";
+export { MAX_PLAYERS, MAX_SPECTATORS };
 
 export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number } };
 export type Phase = "waiting" | "voting" | "revealed";
 /** name null = anonymous. rt/rseq: react limiter, same as Player. */
 export type Spectator = { id: string; name: string | null; rseq?: number; rt?: { n: number; at: number } };
-export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; spectators?: Spectator[] };
+export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; spectators?: Spectator[]; created?: number; active?: number };
 
-export const newRoom = (): Room => ({ players: [], dealer: null, phase: "waiting", round: 1 });
+export const newRoom = (now = Date.now()): Room => ({ players: [], dealer: null, phase: "waiting", round: 1, created: now, active: now });
+
+/** Hard age limits: 7 days from creation, 2 days without any client message/join/leave. Rooms stored before these fields existed count from now. */
+export const roomExpiry = (room: Room, now = Date.now()): "ttl" | "idle" | null =>
+  now - (room.created ?? now) >= TTL_MS ? "ttl" : now - (room.active ?? now) >= IDLE_MS ? "idle" : null;
+/** Persisted value size guard. */
+export const fits = (room: Room) => JSON.stringify(room).length <= MAX_ROOM_BYTES;
 
 // Trim, drop control chars, 1-24 chars. Clients render it as text only.
 export function cleanName(raw: string): string | null {
@@ -41,6 +47,8 @@ export function leave(room: Room, id: string): Player | undefined {
 /** Rooms stored by older versions: spectators were bare ids. */
 export function fix(room: Room) {
   room.phase ??= "waiting";
+  room.created ??= Date.now();
+  room.active ??= Date.now();
   room.spectators = (room.spectators ?? []).map((s) => (typeof s === "string" ? { id: s, name: null } : s));
 }
 

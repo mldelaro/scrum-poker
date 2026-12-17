@@ -5,15 +5,22 @@ import "../src/style.css";
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), (n) => ALPHABET[n % ALPHABET.length]).join("");
 
+const CLOSED: Record<string, string> = {
+  pitboss: "This room was closed by the Pit Boss.",
+  idle: "This room closed after 2 days of inactivity.",
+  ttl: "This room closed after reaching its 7-day limit.",
+  tables: "All tables are full, try again later.",
+};
+
 export default function Home() {
   const [name, setName] = useState("");
   const [codes, setCodes] = useState({ play: "", watch: "" });
   const [anon, setAnon] = useState(false);
-  const [closed, setClosed] = useState(false);
+  const [closed, setClosed] = useState("");
   const [err, setErr] = useState<{ name?: string; play?: string; watch?: string }>({});
   useEffect(() => {
     setName(loadName());
-    setClosed(new URLSearchParams(location.search).get("closed") === "pitboss");
+    setClosed(new URLSearchParams(location.search).get("closed") ?? "");
   }, []);
 
   const hasName = name.trim().length > 0;
@@ -32,7 +39,7 @@ export default function Home() {
     <main>
       <h1>Scrum <span>Poker</span></h1>
       <p>Blind story-point estimates. Nobody sees a card until the dealer reveals. No sign-in, nothing stored.</p>
-      {closed && <p role="alert" className="panel">This room was closed by the Pit Boss.</p>}
+      {closed in CLOSED && <p role="alert" className="panel">{CLOSED[closed]}</p>}
       <div className="panel" role="group" aria-label="Choose a name and a role">
         <DisplayName value={name} onChange={(v) => { setName(v); setErr((x) => ({ ...x, name: undefined })); }} error={err.name} />
         <div className="roles">

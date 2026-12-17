@@ -154,4 +154,57 @@ assert.ok(react(c, "b", "🎉", t0) && !react(c, "nobody", "🎉", t0));
 
 for (let i = 0; i < 30; i++) join(r, "x" + i, "P");
 assert.equal(r.players.length, 20, "player cap");
+
+// --- hard limits: age, idle, size, registry cap/eviction (fake time) ---
+{
+  const { roomExpiry, fits, MAX_PLAYERS: MP } = await import("./room.ts");
+  const { expiry, reserve, attempt, liveCount } = await import("./registry.ts");
+  const L = await import("./limits.ts");
+  const T0 = 1_000_000_000_000, DAY = 86_400_000;
+  assert.equal(MP, 20); assert.equal(L.MAX_SPECTATORS, 30); assert.equal(L.MAX_SOCKETS, 60); assert.equal(L.MAX_ROOMS, 30);
+
+  const rm = newRoom(T0);
+  assert.equal(roomExpiry(rm, T0 + 2 * DAY - 1), null, "just under 2 days idle");
+  assert.equal(roomExpiry(rm, T0 + 2 * DAY), "idle", "2 days idle");
+  rm.active = T0 + DAY; // activity resets the idle clock
+  assert.equal(roomExpiry(rm, T0 + 2.5 * DAY), null);
+  rm.active = T0 + 6.9 * DAY; // busy room still dies at 7 days from creation
+  assert.equal(roomExpiry(rm, T0 + 7 * DAY), "ttl");
+  assert.equal(roomExpiry({ ...newRoom(), created: undefined, active: undefined }), null, "old rooms without stamps are not killed at once");
+  const old = newRoom(); delete old.created; fix(old); assert.ok(old.created && old.active, "fix stamps old rooms");
+
+  const big = newRoom(); join(big, "a", "A");
+  assert.ok(fits(big)); for (let i = 0; i < 20; i++) join(big, "p" + i, "x".repeat(24)); for (let i = 0; i < 30; i++) watch(big, "s" + i, "y".repeat(24));
+  assert.ok(big.players.length === 20 && big.spectators!.length === 30 && fits(big), "a full room fits the size bound");
+  big.players[0].name = "z".repeat(40_000); assert.ok(!fits(big), "oversized value is detected");
+
+  // registry: cap of 30, expired entries do not count, existing room refresh is always allowed
+  const rooms: Record<string, any> = {};
+  const code = (i: number) => String(10000 + i);
+  for (let i = 0; i < 30; i++) assert.ok(reserve(rooms, code(i), T0 + i, 30), "room " + i);
+  assert.ok(!reserve(rooms, code(30), T0 + 100, 30), "31st room refused");
+  assert.equal(Object.keys(rooms).length, 30, "refused room leaves no entry");
+  assert.ok(reserve(rooms, code(0), T0 + 200, 30, { players: 3 }), "existing room refresh allowed at the cap");
+  assert.equal(rooms[code(0)].players, 3);
+  assert.equal(rooms[code(0)].created, T0, "refresh keeps creation time");
+  assert.ok(!reserve(rooms, "abc", T0, 30) && !reserve(rooms, "TOOLONG", T0, 30), "bad codes refused");
+  // empty reservations free their slot after 10 minutes
+  assert.equal(liveCount(rooms, T0 + L.RESERVE_MS + 1000), 1, "only the room with a player stays live");
+  assert.ok(reserve(rooms, code(30), T0 + L.RESERVE_MS + 1000, 30), "stale reservations do not count");
+  assert.equal(expiry(T0, T0, 2, T0 + 2 * DAY), "idle"); assert.equal(expiry(T0, T0 + 6 * DAY, 2, T0 + 7 * DAY), "ttl");
+  assert.equal(expiry(T0, T0, 0, T0 + L.RESERVE_MS), "idle", "empty reservation uses the short window");
+  // entry cap evicts the oldest
+  const many: Record<string, any> = {};
+  for (let i = 0; i < 70; i++) reserve(many, String(20000 + i), T0 + i, 1000);
+  assert.equal(Object.keys(many).length, L.MAX_REGISTRY_ROOMS); assert.ok(!many["20000"] && many["20069"], "oldest evicted");
+
+  // attempt records: 5/min, pruned after the window, key length and key count bounded
+  const tries: Record<string, number[]> = {};
+  for (let i = 0; i < 5; i++) assert.ok(attempt(tries, "ip", T0 + i));
+  assert.ok(!attempt(tries, "ip", T0 + 10), "6th attempt refused");
+  assert.ok(attempt(tries, "ip", T0 + L.TRY_WINDOW_MS + 100), "window passes");
+  for (let i = 0; i < 300; i++) attempt(tries, "k" + i + "x".repeat(200), T0 + 1_000_000 + i);
+  assert.ok(Object.keys(tries).length <= L.MAX_TRY_KEYS && Object.keys(tries).every((k) => k.length <= L.MAX_KEY_LEN), "attempt records bounded");
+}
+
 console.log("room.test ok");
