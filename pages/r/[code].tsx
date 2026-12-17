@@ -51,6 +51,7 @@ export default function Room() {
     const next = new Map<string, Box>();
     document.querySelectorAll<HTMLElement>("[data-pid],[data-card],[data-slot]").forEach((el) => {
       const d = el.dataset, key = d.card ? "c" + d.card : d.slot ? "s" + d.slot : d.pid!;
+      if (d.slot && el.getAnimations().some((a) => "animationName" in a)) return; // mid deal-in the rect is the stacked start pose: recording it would FLIP the slot out of the stack on the next render
       const r = el.getBoundingClientRect(), box = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, el };
       next.set(key, box);
       const o = old.get(key), s = snap.current.get(key), fresh = s && Date.now() - s.t < 1500;
@@ -301,10 +302,10 @@ export default function Room() {
         <div key={state.round} className={`hand${settled === state.round ? " settled" : ""}`} role="group" aria-label="Your cards">
           {BASE.map((c) => (
             <div key={c} data-slot={c} className={`hand-deal${c === "?" ? " q" : ""}${drag?.card === c || (c === "?" && drag && HIDDEN.includes(drag.card)) ? " up" : ""}`} style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>
-              <div className="hand-idle" style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>{inHand.includes(c) ? cardBtn(c) : <div className="slot" aria-hidden />}</div>
+              <div className="hand-idle" style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>{inHand.includes(c) ? cardBtn(c) : <div className="slot" aria-hidden>{label(c)}</div>}</div>
               {c === "?" && (
                 // Hidden cards: hover or focus on "?" opens the fan; focus inside keeps it open. Never animated on hover (transition only).
-                <div className={`fan${drag && HIDDEN.includes(drag.card) ? " open" : ""}`}>{HIDDEN.map((h) => <div key={h}>{inHand.includes(h) ? cardBtn(h) : <div className="slot" aria-hidden />}</div>)}</div>
+                <div className={`fan${drag && HIDDEN.includes(drag.card) ? " open" : ""}`}>{HIDDEN.map((h) => <div key={h}>{inHand.includes(h) ? cardBtn(h) : <div className="slot" aria-hidden>{label(h)}</div>}</div>)}</div>
               )}
             </div>
           ))}
