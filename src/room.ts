@@ -90,6 +90,9 @@ export function clear(room: Room, id: string): boolean {
   return true;
 }
 
+/** Cards still in the local hand: the played card lives on the seat or in its row, never in two places. */
+export const handCards = (vote: Card | null): Card[] => DECK.filter((c) => c !== vote);
+
 /** True when two or more players show a 110 (the whole table catches fire). */
 export const inferno = (votes: (Card | null)[]) => votes.filter((v) => v === "110").length >= 2;
 
