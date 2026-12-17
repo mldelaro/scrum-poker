@@ -4,6 +4,7 @@ export const MAX_ROOMS = 30; // live rooms, enforced atomically in the registry 
 export const MAX_PLAYERS = 20; // one room object broadcasts full state to every socket on each change; 20 matches the table layout
 export const MAX_SPECTATORS = 30;
 export const MAX_SOCKETS = 60; // players + spectators + pending (not yet joined) per room
+export const MAX_ROUNDS = 200; // rounds per room; history is at most this many entries
 export const MAX_ROOM_BYTES = 32_768; // persisted room JSON (20 players + 30 spectators is ~12 KB)
 export const TTL_MS = 7 * D; // every stored record: hard max age from creation
 export const IDLE_MS = 2 * D; // a room with no client message/join/leave this long is deleted

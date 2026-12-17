@@ -3,7 +3,7 @@ import { env } from "void/env";
 import { defineRoom } from "void/ws";
 import { same } from "../../src/same";
 import { Registry } from "../../durable-objects/registry";
-import { clear, cleanName, deal, DECK, fits, fix, hover, join, leave, newRoom, react, REACTIONS, reveal, roomExpiry, unwatch, view, vote, watch, type Room } from "../../src/room";
+import { clear, cleanName, deal, DECK, fits, fix, hover, join, leave, MAX_ROUNDS, newRoom, react, REACTIONS, reveal, roomExpiry, unwatch, view, vote, watch, type Room } from "../../src/room";
 import { MAX_BUCKETS, MAX_SOCKETS, TOUCH_MS } from "../../src/limits";
 
 const Card = z.enum(DECK);
@@ -25,7 +25,7 @@ const Server = z.union([
   z.object({ type: z.literal("react"), playerId: z.string(), emoji: z.enum(REACTIONS), seq: z.number() }),
   z.object({ type: z.literal("closed"), reason: z.enum(["pitboss", "idle", "ttl", "tables"]) }),
   z.object({ type: z.literal("note"), kind: z.enum(["join", "leave", "dealer"]), name: z.string() }),
-  z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom"]) }),
+  z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom", "rounds"]) }),
 ]);
 
 // Room state lives in this Durable Object (cached here, mirrored in its storage so it
@@ -186,6 +186,7 @@ export default defineRoom({
     // A pick/clear ends hover at the source (the picked card unmounts, so no pointerleave ever arrives): others drop the marker now.
     const ends = msg.type === "vote" || msg.type === "clear" ? (msg.type === "vote" ? [me.id] : room.players.map((p) => p.id)).flatMap((id) => hover(room, id, null) ?? []) : [];
     const ok = msg.type === "clear" ? clear(room, me.id) : msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : deal(room, me.id);
+    if (!ok && msg.type === "deal" && room.dealer === me.id && room.phase === "revealed" && room.round >= MAX_ROUNDS) return me.send({ type: "error", code: "rounds" });
     if (ok) {
       await save();
       await Promise.all(ends.map((h) => hub.broadcast(h, h.playerId === me.id ? [me.id] : [])));

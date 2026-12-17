@@ -4,14 +4,16 @@ export type Card = (typeof DECK)[number];
 export const HIDDEN: readonly Card[] = ["0", "34", "55", "110"]; // fanned out from "?" in the hand
 export const REACTIONS = ["👍", "👎", "😂", "🤔", "😮", "🎉", "☕", "🔥"] as const;
 export type Reaction = (typeof REACTIONS)[number];
-import { IDLE_MS, MAX_PLAYERS, MAX_ROOM_BYTES, MAX_SPECTATORS, TTL_MS } from "./limits.ts";
-export { MAX_PLAYERS, MAX_SPECTATORS };
+import { IDLE_MS, MAX_PLAYERS, MAX_ROUNDS, MAX_ROOM_BYTES, MAX_SPECTATORS, TTL_MS } from "./limits.ts";
+export { MAX_PLAYERS, MAX_ROUNDS, MAX_SPECTATORS };
 
 export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number } };
 export type Phase = "waiting" | "voting" | "revealed";
 /** name null = anonymous. */
 export type Spectator = { id: string; name: string | null };
-export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; spectators?: Spectator[]; created?: number; active?: number };
+/** Result of a finished round: the majority value(s) (several when tied), empty when nobody voted a card. */
+export type Done = { round: number; majority: Card[] };
+export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; history?: Done[]; spectators?: Spectator[]; created?: number; active?: number };
 
 export const newRoom = (now = Date.now()): Room => ({ players: [], dealer: null, phase: "waiting", round: 1, created: now, active: now });
 
@@ -80,9 +82,9 @@ export function react(room: Room, id: string, emoji: Reaction, now = Date.now())
   return { type: "react" as const, playerId: id, emoji, seq: (p.rseq = (p.rseq ?? 0) + 1) };
 }
 
-/** Dealer wipes every pick without changing the phase. */
+/** Dealer wipes every pick while voting (a revealed round is over). */
 export function clear(room: Room, id: string): boolean {
-  if (room.dealer !== id || room.phase === "waiting") return false;
+  if (room.dealer !== id || room.phase !== "voting") return false;
   for (const p of room.players) {
     if (p.vote) p.voteSeq = (p.voteSeq ?? 0) + 1;
     p.vote = p.hover = null;
@@ -112,8 +114,11 @@ export function reveal(room: Room, id: string): boolean {
 
 /** Dealer starts a round: from waiting, or from revealed (next round, votes cleared). */
 export function deal(room: Room, id: string): boolean {
-  if (room.dealer !== id || room.phase === "voting") return false;
-  if (room.phase === "revealed") room.round++;
+  if (room.dealer !== id || room.phase === "voting" || (room.phase === "revealed" && room.round >= MAX_ROUNDS)) return false;
+  if (room.phase === "revealed") {
+    (room.history ??= []).push({ round: room.round, majority: groupRows(room.players.map((p) => ({ id: p.id, vote: p.vote }))).rows.filter((r) => r.majority).map((r) => r.card) }); // final votes: they may change after the reveal
+    room.round++;
+  }
   room.phase = "voting";
   for (const p of room.players) p.vote = p.hover = null;
   return true;
@@ -171,6 +176,7 @@ export function view(room: Room, you: string) {
     phase: room.phase,
     revealed: room.phase === "revealed",
     round: room.round,
+    history: room.history ?? [],
     spectators: (room.spectators ?? []).map((s) => ({ id: s.id, name: s.name })), // name null = anonymous
     players: room.players.map((p) => ({
       id: p.id,

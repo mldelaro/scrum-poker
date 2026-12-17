@@ -89,6 +89,7 @@ b.send({ type: "deal" }); await sleep(300);
 assert.equal(b.last().phase, "revealed", "non-dealer cannot deal");
 a.send({ type: "deal" }); await sleep(300);
 assert.ok(b.last().phase === "voting" && b.last().round === 2 && b.last().players.every((p) => !p.voted && p.vote === null), "deal again: new round, votes cleared");
+assert.deepEqual(b.last().history, [{ round: 1, majority: ["5"] }], "round 1 recorded with its final majority");
 
 // spectator: same state, no values, cannot act, not a player, never dealer
 const sp = client("Spec"); sp.ws.onopen = () => sp.send({ type: "watch", name: "  Spec\u0007 " }); await sleep(600);

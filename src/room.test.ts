@@ -1,6 +1,7 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { clear, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
+import { MAX_ROUNDS } from "./limits.ts";
+import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -146,12 +147,11 @@ assert.equal(stats(c).consensus, "8", "coffee voter does not break consensus");
 assert.ok(!groupRows(view(c, "a").players.map((p) => ({ id: p.id, vote: p.vote }))).rows.some((r) => r.card === "coffee"));
 
 // clear: wipes picks, keeps the phase, dealer only
-assert.ok(!clear(c, "b") && c.phase === "revealed");
-const cs = c.players[1].voteSeq!;
-assert.ok(clear(c, "a") && c.phase === "revealed" && c.players.every((p) => !p.vote) && c.players[1].voteSeq === cs + 1);
-assert.equal(view(c, "a").stats!.average, null);
+assert.ok(!clear(c, "a") && c.phase === "revealed" && c.players.some((p) => p.vote), "clear is rejected once revealed");
 deal(c, "a");
 vote(c, "b", "110");
+const cs = c.players[1].voteSeq!;
+assert.ok(!clear(c, "b"), "only the dealer clears");
 assert.ok(clear(c, "a") && c.phase === "voting" && !view(c, "b").players.some((p) => p.voted));
 assert.ok(vote(c, "b", "34") && vote(c, "b", "55") && vote(c, "b", "110"), "hidden cards accepted");
 
@@ -218,3 +218,32 @@ assert.equal(r.players.length, 20, "player cap");
 }
 
 console.log("room.test ok");
+
+// round history: recorded when the dealer deals the next round, from the final live votes
+const h = newRoom(); join(h, "a", "A"); join(h, "b", "B"); join(h, "c", "C");
+deal(h, "a"); vote(h, "a", "5"); vote(h, "b", "8"); vote(h, "c", "coffee"); reveal(h, "a"); vote(h, "b", "5");
+assert.deepEqual(view(h, "a").history, [], "nothing recorded before the round ends");
+deal(h, "a");
+assert.deepEqual(h.history, [{ round: 1, majority: ["5"] }], "final votes after reveal, coffee excluded");
+vote(h, "a", "3"); vote(h, "b", "5"); reveal(h, "a"); deal(h, "a");
+assert.deepEqual(h.history!.at(-1), { round: 2, majority: ["3", "5"] }, "tie lists every tied value");
+vote(h, "c", "coffee"); reveal(h, "a"); deal(h, "a");
+assert.deepEqual(h.history!.at(-1), { round: 3, majority: [] }, "only coffee: no majority");
+assert.equal(h.round, 4);
+assert.ok(!deal(h, "a") && h.round === 4, "cannot deal while voting");
+assert.equal(h.history!.length, 3, "an unrevealed round is not recorded");
+assert.equal(view(h, "b").history.length, 3);
+// 200-round cap, and a full room with a full history still fits the size guard
+const full = newRoom();
+for (let i = 0; i < 20; i++) join(full, "p" + "x".repeat(30) + i, "N".repeat(24));
+for (let i = 0; i < 30; i++) watch(full, "s" + "y".repeat(30) + i, "S".repeat(24));
+full.players.forEach((p) => { p.vote = "110"; p.voteSeq = 999999; p.seq = 999999; p.rseq = 999999; p.rt = { n: 3, at: Date.now() }; });
+full.phase = "revealed";
+const maj = ["0", "1", "2", "3", "5", "8", "13", "21", "34", "55", "110", "?"] as never; // worst case: every value tied
+full.history = Array.from({ length: MAX_ROUNDS - 2 }, (_, i) => ({ round: i + 1, majority: maj }));
+full.round = MAX_ROUNDS - 1;
+full.dealer = full.players[0].id;
+assert.ok(deal(full, full.dealer) && full.round === MAX_ROUNDS && full.history.length === MAX_ROUNDS - 1);
+full.players.forEach((p) => (p.vote = "110")); full.phase = "revealed";
+assert.ok(!deal(full, full.dealer) && full.round === MAX_ROUNDS && full.phase === "revealed", "round 201 is refused");
+assert.ok(fits(full), `full room with full history fits ${JSON.stringify(full).length} bytes`);

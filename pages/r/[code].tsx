@@ -1,16 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { connect } from "void/ws";
-import { DECK, groupRows, handCards, HIDDEN, inferno, REACTIONS, type Card } from "../../src/room";
+import { DECK, groupRows, MAX_ROUNDS, handCards, HIDDEN, inferno, REACTIONS, type Card } from "../../src/room";
 import { DisplayName, loadName } from "../../src/DisplayName";
 import "../../src/style.css";
 
 type Player = { id: string; name: string; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
-type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
+type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; history: { round: number; majority: Card[] }[]; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
 const label = (c: Card) => (c === "coffee" ? "☕" : c);
 const NOTES = { join: "joined", leave: "left", dealer: "is now the dealer" };
-const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code." };
+const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code.", rounds: `Round limit reached (${MAX_ROUNDS}). Start a new room.` };
 const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 0/34/55/110 fan out from "?"
 
 export default function Room() {
@@ -25,6 +25,8 @@ export default function Room() {
   const [copied, setCopied] = useState(false);
   const [eye, setEye] = useState(false); // spectator popover
   const eyeBox = useRef<HTMLSpanElement>(null);
+  const [hist, setHist] = useState(false); // past-rounds dropdown
+  const histBox = useRef<HTMLSpanElement>(null);
   const eyeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [spec, setSpec] = useState(false); // spectator: watches only
   const [reacts, setReacts] = useState<Record<string, { emoji: string; seq: number }>>({});
@@ -213,6 +215,13 @@ export default function Room() {
     return () => document.removeEventListener("pointerdown", out);
   }, [eye]);
 
+  useEffect(() => {
+    if (!hist) return;
+    const out = (e: PointerEvent) => { if (!histBox.current?.contains(e.target as Node)) setHist(false); };
+    document.addEventListener("pointerdown", out);
+    return () => document.removeEventListener("pointerdown", out);
+  }, [hist]);
+
   if (name === null) return null;
   if (!name && !spec) {
     return (
@@ -281,7 +290,16 @@ export default function Room() {
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
       {state && (
         <p className="strip" role="status" aria-live="polite">
-          <b>Round {state.round}</b>
+          {spec ? <b>Round {state.round}</b> : (
+            <span className="eye" ref={histBox} onKeyDown={(e) => { if (e.key === "Escape" && hist) { setHist(false); histBox.current?.querySelector("button")?.focus(); } }}>
+              <button className="pill round" aria-expanded={hist} aria-controls="history" onClick={() => setHist(!hist)}>Round {state.round} ▾</button>
+              {hist && (
+                <div id="history" className="pop" role="group" aria-label="Finished rounds">
+                  {state.history.length ? <ul>{[...state.history].reverse().map((h) => <li key={h.round}>Round {h.round} · {h.majority.length ? (h.majority.length > 1 ? "Tied " : "") + h.majority.map(label).join("/") : "--"}</li>)}</ul> : "No finished rounds yet"}
+                </div>
+              )}
+            </span>
+          )}
           <span>{state.phase === "waiting" ? "Waiting for the dealer to deal"
             : state.phase === "voting" ? `${voted}/${total} voted${total > 0 && voted === total ? " · Waiting for the dealer to reveal" : ""}`
             : `Revealed${state.stats?.average != null ? ` · avg ${state.stats.average}` : ""}${grouped?.consensus ? " · Consensus!" : ""}`}</span>
@@ -343,7 +361,7 @@ export default function Room() {
         <div className="score" aria-live="polite">
           {state.stats?.average != null && <><span>Average</span><b>{state.stats.average}</b></>}
           {grouped?.consensus && <span className="banner">Consensus!</span>}
-          {onBreak.length > 0 && <p>☕ {onBreak.length} on a coffee break{onBreak.map((p) => <span key={p.id} className="nm"> {p.name}{bubble(p.id)}</span>)}</p>}
+          {onBreak.length > 0 && <p>☕ {onBreak.length} on a coffee break [{onBreak.map((p, i) => <span key={p.id} className="nm" style={{ marginRight: 0 }}>{i ? ", " : ""}{p.name}{bubble(p.id)}</span>)}]</p>}
         </div>
       )}
 
@@ -367,14 +385,15 @@ export default function Room() {
       )}
 
       {isDealer && state && (
-        <div className="row" style={{ justifyContent: "center" }}>
+        <div className="row" style={{ justifyContent: "center", marginBottom: 14 }}>
           {state.phase === "voting" ? <button disabled={voted === 0} onClick={() => sock.current?.send({ type: "reveal" })}>Reveal</button>
-            : <button className="deal" onClick={() => sock.current?.send({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
-          {state.phase !== "waiting" && <button className="danger" onClick={() => sock.current?.send({ type: "clear" })}>Clear all picks</button>}
+            : <button className="deal" disabled={state.round >= MAX_ROUNDS && state.phase === "revealed"} onClick={() => sock.current?.send({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
+          {state.phase === "revealed" && state.round >= MAX_ROUNDS && <b role="status">{ERRORS.rounds}</b>}
+          {state.phase === "voting" && <button className="danger" onClick={() => sock.current?.send({ type: "clear" })}>Clear all picks</button>}
         </div>
       )}
       {state && !spec && (
-        <div className="row reacts" role="group" aria-label="Send a reaction" style={{ justifyContent: "center" }}>
+        <div className="row reacts" role="group" aria-label="Send a reaction" style={{ justifyContent: "center", marginBottom: 14 }}>
           {REACTIONS.map((e) => <button key={e} className="alt react" aria-label={`React ${e}`} onClick={() => sock.current?.send({ type: "react", emoji: e })}>{e}</button>)}
         </div>
       )}

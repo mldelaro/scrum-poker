@@ -194,3 +194,7 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .bar button.leave:hover:not(:disabled), .bar button.leave:focus-visible { color:#ff8a8a; border-color:#ff6b6b; background:#ff6b6b22; }
 .strip { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:baseline; margin:12px 0 0; padding:6px 14px; background:#0007; border-left:6px solid var(--gold); font-weight:700; }
 .strip b { color:var(--gold); text-transform:uppercase; letter-spacing:.06em; }
+.strip { position:relative; z-index:20; }
+.strip .round { font:inherit; font-weight:700; color:var(--gold); text-transform:uppercase; letter-spacing:.06em; background:transparent; border:2px solid #fff4; padding:2px 10px; box-shadow:none; }
+.strip .round:hover:not(:disabled) { transform:none; background:#ffffff26; }
+.strip .pop { max-height:240px; overflow:auto; font-weight:400; text-transform:none; letter-spacing:0; }
