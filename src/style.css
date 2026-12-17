@@ -148,3 +148,18 @@ a.btn { display:inline-block; text-decoration:none; }
   *, *::before, *::after { animation:none !important; transition:none !important; }
   .hand button.card:hover:not(:disabled), .hand button.card:focus-visible { transform:none; background:var(--gold); }
 }
+
+/* home: name + role cards; shared Display Name field */
+.field { display:flex; flex-direction:column; gap:4px; margin:0 0 12px; }
+.field label { font-weight:900; text-transform:uppercase; letter-spacing:.05em; color:var(--gold); }
+.field small { min-height:1.2em; opacity:.85; } .field small.err { color:#ff9b9b; font-weight:700; opacity:1; }
+input[aria-invalid="true"] { border-color:#ff6b6b; }
+.codein { text-transform:uppercase; letter-spacing:.2em; font-weight:900; max-width:9em; }
+.roles { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px; margin-top:8px; }
+.role-card { display:flex; flex-direction:column; gap:10px; padding:14px; background:#0006; border:3px solid var(--paper); box-shadow:5px 5px 0 #000; }
+.role-card h2 { margin:0; color:var(--gold); text-shadow:2px 2px 0 #000; }
+.role-card p { margin:0; flex:1; }
+.check { display:flex; align-items:center; gap:8px; font-weight:700; } .check input { width:1.2em; height:1.2em; accent-color:var(--gold); }
+.gallery { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px 22px; } .gallery .anon { font-style:italic; opacity:.85; }
+.gallery .nm .bubble { top:-30px; left:100%; }
+input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }

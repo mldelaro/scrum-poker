@@ -1,6 +1,6 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { clear, cleanName, deal, DECK, groupRows, hover, inferno, join, leave, MAX_SPECTATORS, newRoom, react, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
+import { clear, cleanName, deal, DECK, groupRows, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, rename, reveal, stats, unwatch, view, vote, watch } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -95,19 +95,49 @@ assert.deepEqual(flags(g("21", "21", "34")), ["21M", "34"]);
 // inferno: two or more 110s
 assert.ok(inferno(["110", "5", "110"]) && !inferno(["110", "5", null]) && !inferno([]));
 
-// spectators: watch only, never in players[] or dealer, counted separately, capped
+const t0 = 1_000_000;
+// spectators: watch only (never vote/hover/deal/clear), never in players[] or dealer, optional name, capped
 const w = newRoom();
 assert.ok(!watch(w, "s0"), "an empty room cannot be watched");
 join(w, "a", "Ann"); join(w, "b", "Bo");
-assert.ok(watch(w, "s0") && watch(w, "s0") && w.spectators!.length === 1);
-assert.ok(!vote(w, "s0", "5") && !hover(w, "s0", "5") && !deal(w, "s0") && !clear(w, "s0") && !react(w, "s0", "👍"), "spectator cannot act");
-assert.ok(w.dealer === "a" && w.players.length === 2);
+assert.ok(watch(w, "s0", "  Sam\u0007 ") && watch(w, "s0") && w.spectators!.length === 1);
+assert.equal(w.spectators![0].name, "Sam", "spectator name is cleaned like a player's");
+assert.ok(watch(w, "anon") && watch(w, "blank", "  ") && w.spectators!.slice(1).every((s) => s.name === null), "no name or blank = anonymous");
+deal(w, "a");
+assert.ok(!vote(w, "s0", "5") && !hover(w, "s0", "5") && !deal(w, "s0") && !clear(w, "s0") && !reveal(w, "s0"), "spectator cannot vote/hover/deal/clear/reveal");
+assert.ok(w.dealer === "a" && w.players.length === 2 && !w.players.some((p) => p.vote));
+assert.ok(react(w, "s0", "🎉", t0)?.playerId === "s0" && !react(w, "ghost", "🎉", t0), "spectator can react, strangers cannot");
+assert.deepEqual([1, 2, 3].map(() => !!react(w, "s0", "🔥", t0)), [true, true, false], "spectators share the react limiter");
 leave(w, "a");
 assert.equal(w.dealer, "b", "spectator never becomes dealer");
-assert.equal(view(w, "s0").spectators, 1);
-assert.ok(unwatch(w, "s0") && view(w, "b").spectators === 0 && !unwatch(w, "s0"));
+assert.deepEqual(view(w, "b").spectators.map((s) => s.name), ["Sam", null, null]);
+assert.ok(!JSON.stringify(view(w, "b")).includes("rseq"), "no limiter internals in the view");
+assert.ok(unwatch(w, "s0") && view(w, "b").spectators.length === 2 && !unwatch(w, "s0"));
 for (let i = 0; i < MAX_SPECTATORS + 5; i++) watch(w, "w" + i);
 assert.equal(w.spectators!.length, MAX_SPECTATORS, "spectator cap");
+const old = { ...newRoom(), spectators: ["x"] as never };
+fix(old);
+assert.deepEqual(old.spectators, [{ id: "x", name: null }], "old stored spectators (bare ids) are upgraded");
+
+// rename: cleaned like join, rejected if empty (player), 1 per 2s, spectator blank = anonymous
+const n = newRoom();
+join(n, "a", "Ann"); watch(n, "s", "Sam");
+assert.equal(rename(n, "a", "  Bea\u200b  ", t0), "ok");
+assert.equal(n.players[0].name, "Bea");
+assert.equal(rename(n, "a", "Cy", t0 + 1999), "slow");
+assert.equal(n.players[0].name, "Bea", "rate-limited rename changes nothing");
+assert.equal(rename(n, "a", "   ", t0 + 5000), "name");
+assert.equal(n.players[0].name, "Bea", "empty name rejected for a player");
+assert.equal(rename(n, "a", "x".repeat(40), t0 + 5000), "ok");
+assert.equal(n.players[0].name.length, 24);
+assert.equal(rename(n, "s", "", t0), "ok");
+assert.equal(n.spectators![0].name, null, "spectator can go anonymous");
+assert.equal(rename(n, "s", "Sue", t0 + 2000), "ok");
+assert.equal(view(n, "a").spectators[0].name, "Sue");
+assert.equal(rename(n, "ghost", "x", t0), "none");
+
+// delete (pit boss) wipes a room: the route resets state to nothing; here the pure part is that a fresh room object is empty
+assert.deepEqual(newRoom().players, []);
 
 // coffee: face-up (flag only) while voting, never another value; left out of rows, stats and consensus after reveal
 const c = newRoom();
@@ -133,7 +163,6 @@ assert.ok(clear(c, "a") && c.phase === "voting" && !view(c, "b").players.some((p
 assert.ok(vote(c, "b", "34") && vote(c, "b", "55") && vote(c, "b", "110"), "hidden cards accepted");
 
 // react: fixed set, players only, burst 3 then 1/s
-const t0 = 1_000_000;
 assert.equal(react(c, "a", "💩" as never, t0), null, "emoji outside the set is refused");
 const seqs = [0, 1, 2, 3].map(() => react(c, "a", "🔥", t0)?.seq);
 assert.deepEqual(seqs, [1, 2, 3, undefined], "burst of 3");

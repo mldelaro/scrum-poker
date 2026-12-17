@@ -2,15 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { connect } from "void/ws";
 import { DECK, groupRows, HIDDEN, inferno, REACTIONS, type Card } from "../../src/room";
 import { click, isMuted, setMuted, unlock } from "../../src/audio";
+import { DisplayName, loadName } from "../../src/DisplayName";
 import "../../src/style.css";
 
 type Player = { id: string; name: string; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
-type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; spectators: number; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
+type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
 const label = (c: Card) => (c === "coffee" ? "☕" : c);
 const NOTES = { join: "joined", leave: "left", dealer: "is now the dealer" };
-const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code." };
+const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code.", slow: "One rename every 2 seconds. Try again." };
 const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 34/55/110 fan out from "?"
 
 export default function Room() {
@@ -36,6 +37,9 @@ export default function Room() {
   const dropped = useRef(false);
   const round = useRef(0);
   const left = useRef(false);
+  const [anon, setAnon] = useState(false); // spectator shown as Anonymous
+  const [mineName, setMineName] = useState(""); // the Display Name field in the room (the server's copy is in state)
+  const cur = useRef({ name: "", anon: false }); // what a (re)join announces
   const rects = useRef(new Map<string, { x: number; y: number }>());
 
   // FLIP: every [data-pid] card remembers its page position; a row card that landed elsewhere starts at the old spot and transitions to the new one.
@@ -63,8 +67,12 @@ export default function Room() {
     setMute(isMuted());
     addEventListener("pointerdown", unlock);
     addEventListener("keydown", unlock);
-    const n = localStorage.getItem("poker-name");
-    setName(n?.trim() ? n : "");
+    const n = loadName();
+    const a = new URLSearchParams(location.search).get("anon") === "1" || !n;
+    setName(n);
+    setMineName(n);
+    setAnon(a);
+    cur.current = { name: n, anon: a };
   }, []);
 
   // Two or more 110s on the table: whole play area on fire for ~2.5s, once per false -> true transition.
@@ -79,7 +87,7 @@ export default function Room() {
     if (!(spec || name) || !code) return;
     const s = connect("/room/:code", { params: { code } });
     sock.current = s;
-    const enter = () => s.send(spec ? { type: "watch" } : { type: "join", name: name! });
+    const enter = () => { const c = cur.current; s.send(spec ? { type: "watch", ...(c.anon || !c.name ? {} : { name: c.name }) } : { type: "join", name: c.name }); };
     s.on("open", enter);
     s.on("message", (m) => {
       if (m.type === "state") {
@@ -108,10 +116,14 @@ export default function Room() {
         const t = { id: Math.random(), text: `${m.name} ${NOTES[m.kind]}` };
         setToasts((x) => [...x.slice(-3), t]);
         setTimeout(() => setToasts((x) => x.filter((y) => y.id !== t.id)), 3000);
+      } else if (m.type === "closed") {
+        left.current = true; // no rejoin: the room is gone
+        s.close();
+        location.assign("/?closed=pitboss");
       } else if (m.type === "error") {
         if (left.current) return;
         if (m.code === "rejoin") enter();
-        else setError(ERRORS[m.code]);
+        else { setError(ERRORS[m.code]); setTimeout(() => setError(""), 4000); }
       }
     });
     return () => s.close();
@@ -161,6 +173,13 @@ export default function Room() {
     setState(null);
     setTimeout(() => location.assign("/"), 250);
   };
+  // Display Name edits from the room panel. Players need a name; spectators send "" to go anonymous.
+  const rename = (v: string, a = anon) => {
+    cur.current = { name: v || cur.current.name, anon: a };
+    if (!spec && !v) return setError(ERRORS.name);
+    if (spec && !a && !v) return setError("Enter a name, or tick Anonymous.");
+    sock.current?.send({ type: "rename", name: spec && a ? "" : v });
+  };
   const copy = () => navigator.clipboard?.writeText(location.href.split("?")[0]).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
 
   if (name === null) return null;
@@ -168,8 +187,8 @@ export default function Room() {
     return (
       <main>
         <h1>Room <span>{code}</span></h1>
-        <form className="panel row" onSubmit={(e) => { e.preventDefault(); const n = draft.trim().slice(0, 24); if (n) { localStorage.setItem("poker-name", n); setName(n); } }}>
-          <label>Your name <input value={draft} maxLength={24} required autoFocus onChange={(e) => setDraft(e.target.value)} /></label>
+        <form className="panel row" onSubmit={(e) => { e.preventDefault(); const n = draft.trim().slice(0, 24); if (n) { localStorage.setItem("poker-name", n); cur.current = { name: n, anon: false }; setMineName(n); setName(n); } }}>
+          <DisplayName value={draft} onChange={setDraft} autoFocus />
           <button>Take a seat</button>
         </form>
       </main>
@@ -207,9 +226,13 @@ export default function Room() {
         <span>Room <span className="code">{code}</span></span>
         <button className="alt" onClick={copy}>{copied ? "Copied!" : "Copy link"}</button>
         {state && <span>Round {state.round}</span>}
-        {state && <span>{state.spectators} watching</span>}
+        {state && <span>{state.spectators.length} watching</span>}
         <button className="alt" aria-pressed={muted} onClick={() => { setMuted(!muted); setMute(!muted); }}>{muted ? "🔇 Sound off" : "🔊 Sound on"}</button>
         <button className="alt" onClick={leave}>Leave</button>
+      </div>
+      <div className="panel row">
+        <DisplayName value={mineName} onChange={setMineName} onCommit={(v) => { if (v && v !== (me?.name ?? state?.spectators.find((x) => x.id === state.you)?.name)) rename(v); }} optional={spec} />
+        {spec && <label className="check"><input type="checkbox" checked={anon} onChange={(e) => { setAnon(e.target.checked); rename(mineName.trim(), e.target.checked); }} /> Watch anonymously</label>}
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
@@ -292,7 +315,7 @@ export default function Room() {
 
       <p className="status tip" role="status" aria-live="polite">{tip}</p>
 
-      {state && !spec && (
+      {state && (
         <div className="row reacts" role="group" aria-label="Send a reaction" style={{ justifyContent: "center" }}>
           {REACTIONS.map((e) => <button key={e} className="alt react" aria-label={`React ${e}`} onClick={() => sock.current?.send({ type: "react", emoji: e })}>{e}</button>)}
         </div>
@@ -304,6 +327,14 @@ export default function Room() {
             : <button className="deal" onClick={() => sock.current?.send({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
           {state.phase !== "waiting" && <button className="danger" onClick={() => sock.current?.send({ type: "clear" })}>Clear all picks</button>}
         </div>
+      )}
+      {state && state.spectators.length > 0 && (
+        <section className="panel" aria-labelledby="watching">
+          <h2 id="watching">Watching ({state.spectators.length})</h2>
+          <ul className="gallery">
+            {state.spectators.map((x) => <li key={x.id} className={x.name ? "" : "anon"}><span className="nm">{x.name ?? "Anonymous"}{x.id === state.you ? " (you)" : ""}{bubble(x.id)}</span></li>)}
+          </ul>
+        </section>
       )}
       <div className="toasts" aria-hidden>{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
       <div className="sr-only" style={{ position: "absolute", left: -9999 }} role="status">{toasts.at(-1)?.text}</div>

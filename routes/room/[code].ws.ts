@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { env } from "void/env";
 import { defineRoom } from "void/ws";
+import { same } from "../../src/same";
 import { Registry } from "../../durable-objects/registry";
-import { clear, cleanName, deal, DECK, hover, join, leave, MAX_PLAYERS, MAX_SPECTATORS, newRoom, react, REACTIONS, reveal, unwatch, view, vote, watch, type Room } from "../../src/room";
+import { clear, cleanName, deal, DECK, fix, hover, join, leave, MAX_PLAYERS, MAX_SPECTATORS, newRoom, react, REACTIONS, rename, reveal, unwatch, view, vote, watch, type Room } from "../../src/room";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
@@ -11,7 +13,8 @@ const Client = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reveal") }),
   z.object({ type: z.literal("deal") }),
   z.object({ type: z.literal("leave") }),
-  z.object({ type: z.literal("watch") }), // spectator: sees the room, takes no part
+  z.object({ type: z.literal("watch"), name: z.string().max(100).optional() }), // spectator: sees the room, takes no part; no name = anonymous
+  z.object({ type: z.literal("rename"), name: z.string().max(100) }),
   z.object({ type: z.literal("clear") }),
   z.object({ type: z.literal("react"), emoji: z.enum(REACTIONS) }),
 ]);
@@ -20,8 +23,9 @@ const Server = z.union([
   z.looseObject({ type: z.literal("state") }),
   z.object({ type: z.literal("hover"), playerId: z.string(), on: z.boolean(), seq: z.number() }),
   z.object({ type: z.literal("react"), playerId: z.string(), emoji: z.enum(REACTIONS), seq: z.number() }),
+  z.object({ type: z.literal("closed"), reason: z.literal("pitboss") }),
   z.object({ type: z.literal("note"), kind: z.enum(["join", "leave", "dealer"]), name: z.string() }),
-  z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom"]) }),
+  z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom", "slow"]) }),
 ]);
 
 // Room state lives in this Durable Object (cached here, mirrored in its storage so it
@@ -90,7 +94,7 @@ export default defineRoom({
       return me.close(1008, "noroom");
     }
     room ??= newRoom();
-    room.phase ??= "waiting"; // rooms stored before phases existed
+    fix(room); // rooms stored by older versions
     rooms.set(ctx.id, room);
 
     const sendAll = () => Promise.all([...hub.getConnections()].map((c) => c.send(view(room, c.id))));
@@ -110,7 +114,7 @@ export default defineRoom({
     }
 
     if (msg.type === "watch") {
-      if (!watch(room, me.id)) {
+      if (!watch(room, me.id, msg.name)) {
         await me.send({ type: "error", code: "full" });
         return me.close(1008, "full");
       }
@@ -125,16 +129,27 @@ export default defineRoom({
     }
 
     const player = room.players.find((p) => p.id === me.id);
-    if (!player) return room.spectators?.includes(me.id) ? undefined : me.send({ type: "error", code: "rejoin" }); // spectators can do nothing else
+    const spectator = room.spectators?.some((s) => s.id === me.id);
+    if (!player && !spectator) return me.send({ type: "error", code: "rejoin" });
+
+    if (msg.type === "rename") {
+      const r = rename(room, me.id, msg.name);
+      if (r === "ok") {
+        await save();
+        return void (await sendAll());
+      }
+      return me.send({ type: "error", code: r === "slow" ? "slow" : "name" });
+    }
+    if (msg.type === "react") { // players and spectators
+      const r = react(room, me.id, msg.emoji);
+      if (r) await hub.broadcast(r);
+      return;
+    }
+    if (!player) return; // spectators can do nothing else
 
     if (msg.type === "hover") {
       const h = hover(room, me.id, msg.card); // not persisted: cosmetic only. Others learn that it moved, never which card.
       if (h) await hub.broadcast(h, [me.id]);
-      return;
-    }
-    if (msg.type === "react") {
-      const r = react(room, me.id, msg.emoji);
-      if (r) await hub.broadcast(r);
       return;
     }
     const ok = msg.type === "clear" ? clear(room, me.id) : msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : deal(room, me.id);
@@ -143,6 +158,18 @@ export default defineRoom({
       if (msg.type !== "vote") void report(ctx.params.code!, room);
       await sendAll();
     }
+  },
+  // Pit boss delete: only the pitboss route calls this, internally, with the password. Public HTTP always carries cf-connecting-ip and is refused.
+  async onRequest(ctx) {
+    const { request } = ctx;
+    if (request.method !== "POST" || request.headers.get("cf-connecting-ip") || !(await same(request.headers.get("x-pitboss") ?? "", String(env.PIT_BOSS_PASSWORD)))) return new Response("Not found", { status: 404 });
+    rooms.delete(ctx.id);
+    await ctx.storage.deleteAll();
+    const all = [...ctx.room.getConnections()];
+    await Promise.all(all.map((c) => c.send({ type: "closed", reason: "pitboss" }).catch(() => {})));
+    await Promise.all(all.map((c) => { buckets.delete(c.id); return c.close(1000, "closed"); }));
+    await Registry.get("all").remove(ctx.params.code!).catch(() => {});
+    return new Response("closed", { status: 200 });
   },
   async onClose(ctx) {
     await drop(ctx, ctx.connection.id);

@@ -7,9 +7,11 @@ export type Reaction = (typeof REACTIONS)[number];
 export const MAX_PLAYERS = 20;
 export const MAX_SPECTATORS = 30;
 
-export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number } };
+export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number }; nt?: number };
 export type Phase = "waiting" | "voting" | "revealed";
-export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; spectators?: string[] };
+/** name null = anonymous. nt/rt/rseq: rename and react limiters, same as Player. */
+export type Spectator = { id: string; name: string | null; rseq?: number; rt?: { n: number; at: number }; nt?: number };
+export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; spectators?: Spectator[] };
 
 export const newRoom = (): Room => ({ players: [], dealer: null, phase: "waiting", round: 1 });
 
@@ -36,24 +38,44 @@ export function leave(room: Room, id: string): Player | undefined {
   return gone;
 }
 
-/** Spectators are watchers only: not in players[], never dealer. A room must have players to be watched. */
-export function watch(room: Room, id: string): boolean {
+/** Rooms stored by older versions: spectators were bare ids. */
+export function fix(room: Room) {
+  room.phase ??= "waiting";
+  room.spectators = (room.spectators ?? []).map((s) => (typeof s === "string" ? { id: s, name: null } : s));
+}
+
+/** Spectators are watchers only: not in players[], never dealer. A room must have players to be watched. Empty/missing name = anonymous. */
+export function watch(room: Room, id: string, name?: string | null): boolean {
   room.spectators ??= [];
-  if (room.spectators.includes(id)) return true;
+  if (room.spectators.some((s) => s.id === id)) return true;
   if (!room.players.length || room.spectators.length >= MAX_SPECTATORS) return false;
-  room.spectators.push(id);
+  room.spectators.push({ id, name: name ? cleanName(name) : null });
   return true;
 }
 export function unwatch(room: Room, id: string): boolean {
-  const i = room.spectators?.indexOf(id) ?? -1;
+  const i = room.spectators?.findIndex((s) => s.id === id) ?? -1;
   if (i < 0) return false;
   room.spectators!.splice(i, 1);
   return true;
 }
 
-/** Players and dealer only, any phase. Fixed emoji set, 1/s refill with burst 3. Returns the broadcast message or null. */
+export const RENAME_GAP = 2000;
+export type Rename = "ok" | "name" | "slow" | "none";
+/** Players and spectators may rename (1 per 2s). A player needs a valid name; a spectator with an empty name becomes anonymous. */
+export function rename(room: Room, id: string, raw: string, now = Date.now()): Rename {
+  const who = room.players.find((p) => p.id === id) ?? room.spectators?.find((s) => s.id === id);
+  if (!who) return "none";
+  const name = cleanName(raw);
+  if (!name && "vote" in who) return "name";
+  if (who.nt && now - who.nt < RENAME_GAP) return "slow";
+  who.nt = now;
+  who.name = name;
+  return "ok";
+}
+
+/** Players, dealer and spectators, any phase. Fixed emoji set, 1/s refill with burst 3. Returns the broadcast message or null. */
 export function react(room: Room, id: string, emoji: Reaction, now = Date.now()) {
-  const p = room.players.find((p) => p.id === id);
+  const p = room.players.find((p) => p.id === id) ?? room.spectators?.find((s) => s.id === id);
   if (!p || !REACTIONS.includes(emoji)) return null;
   const rt = p.rt ?? { n: 3, at: now };
   rt.n = Math.min(3, rt.n + (now - rt.at) / 1000);
@@ -152,7 +174,7 @@ export function view(room: Room, you: string) {
     phase: room.phase,
     revealed: room.phase === "revealed",
     round: room.round,
-    spectators: room.spectators?.length ?? 0,
+    spectators: (room.spectators ?? []).map((s) => ({ id: s.id, name: s.name })), // name null = anonymous
     players: room.players.map((p) => ({
       id: p.id,
       name: p.name,
