@@ -130,6 +130,12 @@ assert.equal(pbl.at(-1).ok, true, "right password accepted");
 pb.send(JSON.stringify({ type: "list" })); await sleep(500);
 const me = pbl.findLast((m) => m.type === "rooms").rooms.find((r) => r.code === code);
 assert.ok(me && me.players === 2 && me.spectators === 2 && me.phase === "voting", "pit boss sees this room");
+// a fresh unauthenticated pit boss socket stays open (the page shows "Connection dropped" only after a real drop)
+const idle = new WebSocket(`${base}/pitboss`); let idleClosed = false;
+idle.onclose = () => (idleClosed = true);
+await new Promise((r) => (idle.onopen = r)); await sleep(4000);
+assert.ok(!idleClosed && idle.readyState === 1, "idle unauthenticated pit boss socket stays open");
+idle.close();
 // unauthenticated delete is ignored: no reply, room stays
 const pb2 = new WebSocket(`${base}/pitboss`), pb2l = [];
 pb2.onmessage = (e) => pb2l.push(JSON.parse(e.data));

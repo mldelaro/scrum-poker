@@ -11,15 +11,20 @@ export default function PitBoss() {
   const [pw, setPw] = useState("");
   const [msg, setMsg] = useState("");
   const [rooms, setRooms] = useState<Room[]>([]);
-  const opens = useRef(0);
   const [ask, setAsk] = useState(""); // room code awaiting delete confirmation
 
   useEffect(() => {
     const s = connect("/pitboss");
     sock.current = s;
-    s.on("open", () => { if (opens.current++) { setAuthed(false); setMsg("Connection dropped. Enter the password again."); } });
+    // Per-socket state (not a ref): a ref survives the StrictMode/HMR remount, so the fresh socket's first open looked like a reconnect.
+    let opened = false, tried = false; // tried: this socket has had a login attempt
+    s.on("open", () => {
+      if (opened && tried) { setAuthed(false); setMsg("Connection dropped. Enter the password again."); }
+      opened = true;
+    });
     s.on("message", (m) => {
       if (m.type === "auth") {
+        tried = true;
         setAuthed(m.ok);
         setMsg(m.ok ? "" : m.error === "limit" ? "Too many attempts. Wait a minute." : "Wrong password.");
         if (m.ok) s.send({ type: "list" });
