@@ -36,15 +36,21 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .peek { position:absolute; top:-26px; left:calc(50% - 22px + (var(--s, 0) - 2) * 16px); width:44px; height:62px; margin:0; transform:rotate(-8deg); animation: wobble .6s ease-in-out infinite alternate; z-index:2; transition:left .15s; }
 
 .hand { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; padding:18px 0; }
-.hand button.card { cursor:pointer; padding:0; text-transform:none; font-size:2rem; width:78px; height:110px; transition:transform .15s cubic-bezier(.34,1.56,.64,1), box-shadow .15s; animation: idle 3s ease-in-out infinite alternate; }
-.hand button.card:nth-child(odd) { animation-delay:-1.2s; }
+.hand button.card { cursor:pointer; padding:0; text-transform:none; font-size:2rem; width:78px; height:110px; transition:transform .15s cubic-bezier(.34,1.56,.64,1), box-shadow .15s; animation: dealin .5s cubic-bezier(.2,1.2,.4,1) backwards, idle 3s ease-in-out infinite alternate; animation-delay: calc(var(--i) * 70ms), calc(var(--i) * 70ms + 500ms); }
 .hand button.card:hover:not(:disabled), .hand button.card:focus-visible { transform:translateY(-18px) scale(1.14); box-shadow:8px 16px 0 #000; animation:none; z-index:1; }
 .hand button.card[aria-pressed="true"] { background:var(--gold); transform:translateY(-22px); }
 .hand button.card { touch-action:none; user-select:none; }
 .hand button.card.dragging { transition:none; animation:none; z-index:5; cursor:grabbing; box-shadow:10px 18px 0 #000; }
 .seat.target .slot, .seat.target .card { outline:3px dashed var(--gold); outline-offset:4px; }
 .seat.drop .slot, .seat.drop .card { outline:3px solid var(--gold); outline-offset:4px; background-color:#fff3; }
-.hand button.card:disabled { opacity:.6; }
+
+.deck { position:relative; width:78px; height:110px; margin:28px auto 36px; outline-offset:12px; }
+.dc { position:absolute; inset:0; display:grid; place-items:center; font-weight:900; font-size:2rem; color:var(--ink); border:4px solid var(--gold); box-shadow:2px 2px 0 #000;
+  background: repeating-linear-gradient(45deg, var(--maroon) 0 6px, var(--dark) 6px 12px); transform:translate(calc(var(--i) * -.6px), calc(var(--i) * -.8px));
+  transition:transform .25s cubic-bezier(.34,1.56,.64,1), background-color .2s; animation: gather .6s cubic-bezier(.4,0,.2,1) backwards; animation-delay:calc(var(--i) * 40ms); }
+.dc span { opacity:0; transition:opacity .2s; }
+.deck:hover .dc, .deck:focus .dc { background:var(--paper); transform:translateX(calc((var(--i) - 4.5) * 34px)) rotate(calc((var(--i) - 4.5) * 4deg)); animation:none; }
+.deck:hover .dc span, .deck:focus .dc span { opacity:1; }
 
 .score { text-align:center; animation: pop .6s cubic-bezier(.2,1.6,.4,1) both; }
 .score b { font-size:4rem; color:var(--gold); text-shadow:4px 4px 0 #000; display:block; }
@@ -53,6 +59,8 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .toast { background:var(--paper); color:var(--ink); border:3px solid #000; padding:6px 12px; font-weight:700; animation: deal .3s both; }
 
 @keyframes deal { from { opacity:0; transform:translateY(-40px) rotate(-15deg) scale(.7); } }
+@keyframes dealin { from { opacity:0; transform:translate(calc((4.5 - var(--i)) * 88px), -30px) rotate(-14deg) scale(.6); } }
+@keyframes gather { from { opacity:.2; transform:translate(calc((var(--i) - 4.5) * 70px), -60px) rotate(calc((var(--i) - 4.5) * 10deg)); } }
 @keyframes flip { 0% { transform:rotateY(180deg) scale(.9); } 60% { transform:rotateY(-12deg) scale(1.1); } 100% { transform:none; } }
 @keyframes wobble { to { transform:rotate(8deg) translateY(-4px); } }
 @keyframes idle { to { transform:rotate(2.5deg) translateY(-7px); } }

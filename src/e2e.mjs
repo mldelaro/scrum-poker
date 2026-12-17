@@ -18,6 +18,19 @@ assert.equal(a.last().players.length, 2, "A sees B join");
 assert.ok(a.log.some((m) => m.type === "note" && m.kind === "join" && m.name === "Bo"), "join note");
 assert.equal(a.last().dealer, a.last().you, "creator is dealer");
 
+assert.equal(a.last().phase, "waiting", "new room waits for players");
+b.send({ type: "vote", card: "5" }); b.send({ type: "hover", card: "8" }); await sleep(300);
+assert.ok(a.last().players.every((p) => !p.voted) && !a.log.some((m) => m.type === "hover"), "no vote/hover while waiting");
+b.send({ type: "deal" }); await sleep(300);
+assert.equal(a.last().phase, "waiting", "non-dealer cannot deal");
+a.send({ type: "deal" }); await sleep(300);
+assert.ok(a.last().phase === "voting" && b.last().phase === "voting", "dealer deals for everyone");
+const c = client("Cy"); await c.ready; await sleep(300);
+assert.equal(c.last().phase, "voting", "mid-round joiner sees voting");
+assert.equal(a.last().players.length, 3, "A sees C join");
+c.send({ type: "leave" }); await sleep(400);
+assert.equal(a.last().players.length, 2, "leave removes player at once");
+assert.ok(a.log.some((m) => m.type === "note" && m.kind === "leave" && m.name === "Cy"), "leave note");
 b.send({ type: "hover", card: "8" }); await sleep(300);
 const hv = a.log.filter((m) => m.type === "hover");
 assert.ok(hv.some((m) => m.on === true && m.playerId === b.last().you), "A sees B hover moved");
@@ -42,10 +55,16 @@ a.send({ type: "reveal" }); await sleep(300);
 assert.ok(b.last().revealed && b.last().stats.average === 9, "reveal shows values + avg");
 assert.deepEqual(b.last().players.map((p) => p.vote).sort(), ["13", "5"]);
 
-b.send({ type: "reset" }); a.send({ type: "reset" }); await sleep(300);
-assert.ok(!b.last().revealed && b.last().round === 2 && b.last().players.every((p) => !p.voted), "new round");
+b.send({ type: "vote", card: "1" }); await sleep(200);
+assert.deepEqual(b.last().players.map((p) => p.vote).sort(), ["13", "5"], "no votes after reveal");
+b.send({ type: "deal" }); await sleep(300);
+assert.equal(b.last().phase, "revealed", "non-dealer cannot deal");
+a.send({ type: "deal" }); await sleep(300);
+assert.ok(b.last().phase === "voting" && b.last().round === 2 && b.last().players.every((p) => !p.voted && p.vote === null), "deal again: new round, votes cleared");
+a.send({ type: "reset" }); await sleep(300);
+assert.ok(b.last().phase === "waiting" && b.last().round === 3, "reset returns to waiting");
 
-a.ws.close(); await sleep(500);
+a.send({ type: "leave" }); await sleep(500);
 assert.equal(b.last().dealer, b.last().you, "dealer handoff to B");
 assert.ok(b.log.some((m) => m.type === "note" && m.kind === "leave" && m.name === "Ann"), "leave note");
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRoom } from "void/ws";
-import { cleanName, DECK, hover, join, leave, MAX_PLAYERS, newRoom, reset, reveal, view, vote, type Room } from "../../src/room";
+import { cleanName, deal, DECK, hover, join, leave, MAX_PLAYERS, newRoom, reset, reveal, view, vote, type Room } from "../../src/room";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
@@ -8,6 +8,8 @@ const Client = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hover"), card: Card.nullable() }),
   z.object({ type: z.literal("vote"), card: Card }),
   z.object({ type: z.literal("reveal") }),
+  z.object({ type: z.literal("deal") }),
+  z.object({ type: z.literal("leave") }),
   z.object({ type: z.literal("reset") }),
 ]);
 // Server messages are built by `view()`, which only includes vote values after reveal.
@@ -39,6 +41,29 @@ function allow(connId: string, hover: boolean) {
   return true;
 }
 
+// Removes a player now (Leave button or socket close), hands off dealer, tells the rest. Safe to call twice.
+async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0], id: string) {
+  buckets.delete(id);
+  const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
+  if (!room) return;
+  const before = room.dealer;
+  const gone = leave(room, id);
+  if (!gone) return;
+  const rest = [...ctx.room.getConnections()].filter((c) => c.id !== id);
+  if (!room.players.length) {
+    rooms.delete(ctx.id);
+    return void (await ctx.storage.deleteAll());
+  }
+  rooms.set(ctx.id, room);
+  await ctx.storage.put("room", room);
+  await Promise.all(rest.map((c) => c.send({ type: "note", kind: "leave", name: gone.name })));
+  if (room.dealer !== before) {
+    const d = room.players.find((p) => p.id === room.dealer)!;
+    await Promise.all(rest.map((c) => c.send({ type: "note", kind: "dealer", name: d.name })));
+  }
+  await Promise.all(rest.map((c) => c.send(view(room, c.id))));
+}
+
 export default defineRoom({
   messages: { client: Client, server: Server },
   onBeforeConnect(ctx) {
@@ -50,6 +75,7 @@ export default defineRoom({
     if (!allow(me.id, msg.type === "hover")) return;
     let room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
     room ??= newRoom();
+    room.phase ??= "waiting"; // rooms stored before phases existed
     rooms.set(ctx.id, room);
 
     const sendAll = () => Promise.all([...hub.getConnections()].map((c) => c.send(view(room, c.id))));
@@ -67,6 +93,11 @@ export default defineRoom({
       return void (await sendAll());
     }
 
+    if (msg.type === "leave") {
+      await drop(ctx, me.id);
+      return me.close(1000, "left");
+    }
+
     const player = room.players.find((p) => p.id === me.id);
     if (!player) return me.send({ type: "error", code: "rejoin" });
 
@@ -75,32 +106,13 @@ export default defineRoom({
       if (h) await hub.broadcast(h, [me.id]);
       return;
     }
-    const ok = msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : reset(room, me.id);
+    const ok = msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : msg.type === "deal" ? deal(room, me.id) : reset(room, me.id);
     if (ok) {
       await save();
       await sendAll();
     }
   },
   async onClose(ctx) {
-    const id = ctx.connection.id;
-    buckets.delete(id);
-    const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
-    if (!room) return;
-    const before = room.dealer;
-    const gone = leave(room, id);
-    if (!gone) return;
-    const rest = [...ctx.room.getConnections()].filter((c) => c.id !== id);
-    if (!room.players.length) {
-      rooms.delete(ctx.id);
-      return void (await ctx.storage.deleteAll());
-    }
-    rooms.set(ctx.id, room);
-    await ctx.storage.put("room", room);
-    await Promise.all(rest.map((c) => c.send({ type: "note", kind: "leave", name: gone.name })));
-    if (room.dealer !== before) {
-      const d = room.players.find((p) => p.id === room.dealer)!;
-      await Promise.all(rest.map((c) => c.send({ type: "note", kind: "dealer", name: d.name })));
-    }
-    await Promise.all(rest.map((c) => c.send(view(room, c.id))));
+    await drop(ctx, ctx.connection.id);
   },
 });

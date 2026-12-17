@@ -4,9 +4,10 @@ export type Card = (typeof DECK)[number];
 export const MAX_PLAYERS = 20;
 
 export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number };
-export type Room = { players: Player[]; dealer: string | null; revealed: boolean; round: number };
+export type Phase = "waiting" | "voting" | "revealed";
+export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number };
 
-export const newRoom = (): Room => ({ players: [], dealer: null, revealed: false, round: 1 });
+export const newRoom = (): Room => ({ players: [], dealer: null, phase: "waiting", round: 1 });
 
 // Trim, drop control chars, 1-24 chars. Clients render it as text only.
 export function cleanName(raw: string): string | null {
@@ -33,20 +34,29 @@ export function leave(room: Room, id: string): Player | undefined {
 
 export function vote(room: Room, id: string, card: Card): boolean {
   const p = room.players.find((p) => p.id === id);
-  if (!p || room.revealed) return false;
+  if (!p || room.phase !== "voting") return false;
   p.vote = card;
   return true;
 }
 
 export function reveal(room: Room, id: string): boolean {
-  if (room.dealer !== id || room.revealed || !room.players.some((p) => p.vote)) return false;
-  room.revealed = true;
+  if (room.dealer !== id || room.phase !== "voting" || !room.players.some((p) => p.vote)) return false;
+  room.phase = "revealed";
+  return true;
+}
+
+/** Dealer starts a round: from waiting, or from revealed (next round, votes cleared). */
+export function deal(room: Room, id: string): boolean {
+  if (room.dealer !== id || room.phase === "voting") return false;
+  if (room.phase === "revealed") room.round++;
+  room.phase = "voting";
+  for (const p of room.players) p.vote = p.hover = null;
   return true;
 }
 
 export function reset(room: Room, id: string): boolean {
   if (room.dealer !== id) return false;
-  room.revealed = false;
+  room.phase = "waiting";
   room.round++;
   for (const p of room.players) p.vote = p.hover = null;
   return true;
@@ -55,7 +65,7 @@ export function reset(room: Room, id: string): boolean {
 /** Records a hover. Returns the only thing others may learn (hover moved or ended), never which card; null if nothing changed. */
 export function hover(room: Room, id: string, card: Card | null) {
   const p = room.players.find((p) => p.id === id);
-  if (!p || room.revealed || p.hover === card) return null;
+  if (!p || room.phase !== "voting" || p.hover === card) return null;
   p.hover = card;
   return { type: "hover" as const, playerId: id, on: card !== null, seq: (p.seq = (p.seq ?? 0) + 1) };
 }
@@ -76,14 +86,15 @@ export function view(room: Room, you: string) {
     type: "state" as const,
     you,
     dealer: room.dealer,
-    revealed: room.revealed,
+    phase: room.phase,
+    revealed: room.phase === "revealed",
     round: room.round,
     players: room.players.map((p) => ({
       id: p.id,
       name: p.name,
       voted: !!p.vote,
-      vote: room.revealed ? p.vote : null,
+      vote: room.phase === "revealed" ? p.vote : null,
     })),
-    stats: room.revealed ? stats(room) : null,
+    stats: room.phase === "revealed" ? stats(room) : null,
   };
 }

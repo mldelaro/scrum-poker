@@ -1,6 +1,6 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { cleanName, hover, join, leave, newRoom, reset, reveal, view, vote } from "./room.ts";
+import { cleanName, deal, hover, join, leave, newRoom, reset, reveal, view, vote } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -11,6 +11,14 @@ join(r, "a", "Ann");
 join(r, "b", "Bo");
 join(r, "c", "Cy");
 assert.equal(r.dealer, "a");
+assert.equal(r.phase, "waiting");
+assert.ok(!vote(r, "b", "5") && hover(r, "b", "5") === null, "no votes or hover while waiting");
+assert.ok(!reveal(r, "a"), "cannot reveal before deal");
+assert.ok(!deal(r, "b") && r.phase === "waiting", "only dealer deals");
+assert.ok(deal(r, "a") && r.phase === "voting" && !deal(r, "a"), "dealer deals once");
+join(r, "late", "Late"); // mid-round join is allowed
+assert.equal(r.phase, "voting");
+leave(r, "late");
 assert.ok(vote(r, "b", "5") && vote(r, "c", "5") && vote(r, "a", "8"));
 
 // hover: others only learn that it moved; no card value or index anywhere in the message or the state
@@ -33,13 +41,18 @@ const v = view(r, "a");
 assert.deepEqual(v.players.map((p) => p.vote), ["8", "5", "5"]);
 assert.equal(v.stats!.average, 6);
 assert.equal(v.stats!.consensus, null);
-assert.ok(!vote(r, "b", "3"), "no voting after reveal");
+assert.ok(!vote(r, "b", "3") && hover(r, "b", "3") === null, "no voting after reveal");
+assert.ok(!deal(r, "b"), "non-dealer cannot deal");
+assert.ok(deal(r, "a") && r.phase === "voting" && r.round === 2 && r.players.every((p) => !p.vote), "deal clears votes, next round");
+assert.ok(vote(r, "b", "3") && reveal(r, "a") && r.phase === "revealed");
+assert.ok(reset(r, "a") && r.phase === "waiting" && r.round === 3, "reset returns to waiting");
+assert.ok(deal(r, "a") && reset(r, "a"));
 
 assert.ok(!reset(r, "b"));
 leave(r, "a");
 assert.equal(r.dealer, "b", "dealer handoff");
 assert.ok(reset(r, "b"));
-assert.ok(r.players.every((p) => p.vote === null) && !r.revealed && r.round === 2);
+assert.ok(r.players.every((p) => p.vote === null) && r.phase === "waiting" && r.round === 5);
 
 for (let i = 0; i < 30; i++) join(r, "x" + i, "P");
 assert.equal(r.players.length, 20, "player cap");

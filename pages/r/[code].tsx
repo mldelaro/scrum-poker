@@ -4,7 +4,7 @@ import { DECK, type Card } from "../../src/room";
 import "../../src/style.css";
 
 type Player = { id: string; name: string; voted: boolean; vote: Card | null };
-type State = { you: string; dealer: string | null; revealed: boolean; round: number; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
+type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
 const label = (c: Card) => (c === "coffee" ? "☕" : c);
@@ -28,6 +28,7 @@ export default function Room() {
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const dropped = useRef(false);
   const round = useRef(0);
+  const left = useRef(false);
 
   useEffect(() => {
     setCode(location.pathname.split("/").pop()!.toUpperCase());
@@ -46,7 +47,7 @@ export default function Room() {
         setState(st);
         if (st.revealed || st.round !== round.current) setCues({});
         round.current = st.round;
-        if (!st.revealed && !st.players.find((p) => p.id === st.you)?.voted) setMine(null);
+        if (st.phase === "voting" && !st.players.find((p) => p.id === st.you)?.voted) setMine(null);
       } else if (m.type === "hover") setCues((c) => {
         const prev = c[m.playerId]?.slot ?? -1;
         let slot = prev;
@@ -58,6 +59,7 @@ export default function Room() {
         setToasts((x) => [...x.slice(-3), t]);
         setTimeout(() => setToasts((x) => x.filter((y) => y.id !== t.id)), 3000);
       } else if (m.type === "error") {
+        if (left.current) return;
         if (m.code === "rejoin") s.send({ type: "join", name });
         else setError(ERRORS[m.code]);
       }
@@ -99,6 +101,13 @@ export default function Room() {
     if (e.type === "pointerup" && overSeat(e.clientX, e.clientY)) pick(card);
     setDrag(null); // anywhere else: the CSS transition springs it back to its hand spot
   };
+  // Server removes us at once on "leave"; the short delay lets the message flush before navigating home. Name stays in localStorage.
+  const leave = () => {
+    left.current = true;
+    sock.current?.send({ type: "leave" });
+    setState(null);
+    setTimeout(() => location.assign("/"), 250);
+  };
   const copy = () => navigator.clipboard?.writeText(location.href).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
 
   if (name === null) return null;
@@ -118,7 +127,7 @@ export default function Room() {
   const dealer = state?.players.find((p) => p.id === state.dealer);
   const voted = state?.players.filter((p) => p.voted).length ?? 0;
   const total = state?.players.length ?? 0;
-  const status = !state ? "Connecting…" : state.revealed ? "Cards revealed." : isDealer ? `${voted} of ${total} voted.` : `Waiting for ${dealer?.name ?? "the dealer"} to reveal. ${voted} of ${total} voted.`;
+  const status = !state ? "Connecting…" : state.phase === "waiting" ? (isDealer ? `Waiting for players… ${total} here. Deal when everyone has arrived.` : `Waiting for ${dealer?.name ?? "the dealer"} to deal. ${total} here.`) : state.revealed ? "Cards revealed." : isDealer ? `${voted} of ${total} voted.` : `Waiting for ${dealer?.name ?? "the dealer"} to reveal. ${voted} of ${total} voted.`;
 
   return (
     <main>
@@ -127,6 +136,7 @@ export default function Room() {
         <span>Room <span className="code">{code}</span></span>
         <button className="alt" onClick={copy}>{copied ? "Copied!" : "Copy link"}</button>
         {state && <span>Round {state.round}</span>}
+        <button className="alt" onClick={leave}>Leave</button>
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
@@ -156,22 +166,28 @@ export default function Room() {
         </div>
       )}
 
-      <div className="hand" role="group" aria-label="Your cards">
-        {DECK.map((c) => (
-          <button key={c} aria-pressed={mine === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`}
-            disabled={!state || state.revealed}
-            onPointerEnter={() => hover(c)} onFocus={() => hover(c)} onPointerLeave={() => hover(null)} onBlur={() => hover(null)}
-            className={`card${drag?.card === c ? " dragging" : ""}`}
-            style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)` } : undefined}
-            onPointerDown={onDown} onPointerMove={(e) => onMove(e, c)} onPointerUp={(e) => onUp(e, c)} onPointerCancel={(e) => onUp(e, c)}
-            onClick={() => !dropped.current && pick(c)}>{label(c)}</button>
-        ))}
-      </div>
+      {state?.phase === "voting" ? (
+        <div key={state.round} className="hand" role="group" aria-label="Your cards">
+          {DECK.map((c, i) => (
+            <button key={c} aria-pressed={mine === c} aria-label={c === "coffee" ? "Coffee break" : `Card ${c}`} style={drag?.card === c ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.14) rotate(-4deg)`, "--i": i } as React.CSSProperties : { "--i": i } as React.CSSProperties}
+              onPointerEnter={() => hover(c)} onFocus={() => hover(c)} onPointerLeave={() => hover(null)} onBlur={() => hover(null)}
+              className={`card${drag?.card === c ? " dragging" : ""}`}
+              onPointerDown={onDown} onPointerMove={(e) => onMove(e, c)} onPointerUp={(e) => onUp(e, c)} onPointerCancel={(e) => onUp(e, c)}
+              onClick={() => !dropped.current && pick(c)}>{label(c)}</button>
+          ))}
+        </div>
+      ) : state && (
+        // Stacked deck; hover or focus fans it out to preview the faces (not selectable).
+        <div key={`${state.round}-${state.phase}`} className="deck" tabIndex={0} role="group" aria-label={`Deck of ${DECK.length} cards: ${DECK.map(label).join(", ")}. Not dealt yet.`}>
+          {DECK.map((c, i) => <div key={c} className="dc" style={{ "--i": i } as React.CSSProperties} aria-hidden><span>{label(c)}</span></div>)}
+        </div>
+      )}
 
-      {isDealer && (
+      {isDealer && state && (
         <div className="row" style={{ justifyContent: "center" }}>
-          <button disabled={!state || state.revealed || voted === 0} onClick={() => sock.current?.send({ type: "reveal" })}>Reveal</button>
-          <button className="alt" disabled={!state?.revealed} onClick={() => sock.current?.send({ type: "reset" })}>New round</button>
+          {state.phase === "voting" ? <button disabled={voted === 0} onClick={() => sock.current?.send({ type: "reveal" })}>Reveal</button>
+            : <button className="deal" onClick={() => sock.current?.send({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
+          {state.phase === "revealed" && <button className="alt" onClick={() => sock.current?.send({ type: "reset" })}>Wait for players</button>}
         </div>
       )}
       <div className="toasts" aria-hidden>{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
