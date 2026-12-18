@@ -75,6 +75,7 @@ export default function Room() {
   const round = useRef(0);
   const [settled, setSettled] = useState(0); // round whose deal-in has finished: cards that return later must not fly in from the deck
   const left = useRef(false);
+  const agree = useRef<(() => void) | null>(null), agreeTok = useRef(0); // reveal handshake: queued by the state message, started by the layout effect once the reveal moves exist, cancelled by any newer state
   const cur = useRef({ name: "", anon: false }); // what a (re)join announces
   type Box = { x: number; y: number; w: number; h: number; el: Element; s?: boolean; c?: { x: number; y: number; w: number; h: number } }; // s: was on a seat (face-down); c: the card inside a row card
   const rects = useRef(new Map<string, Box>());
@@ -161,6 +162,16 @@ export default function Room() {
       }
     }
     rects.current = next;
+    if (agree.current) {
+      const f = agree.current, t = agreeTok.current;
+      agree.current = null;
+      const go = () => { if (t === agreeTok.current && !left.current) f(); };
+      if (rm) go();
+      else requestAnimationFrame(() => { // wait for the reveal's own moves (WAAPI turns/flights, transform transitions), capped at 1.5s
+        const run = document.getAnimations().filter((a) => (a instanceof CSSTransition ? a.transitionProperty === "transform" : !("animationName" in a)) && Number.isFinite(a.effect?.getComputedTiming().endTime));
+        Promise.race([Promise.allSettled(run.map((a) => a.finished)), new Promise((ok) => setTimeout(ok, 1500))]).then(go);
+      });
+    }
   });
 
   useEffect(() => {
@@ -235,7 +246,8 @@ export default function Room() {
         if (!prevSt.current) { setIntro(true); setTimeout(() => setIntro(false), 1200); }
         st.players.forEach((p) => { if (p.voted && !p.coffee && prevSt.current?.players.find((x) => x.id === p.id)?.coffee) turned.current[p.id] = p.voteSeq; });
         if (!prevSt.current || (st.phase === "voting" && prevSt.current.phase === "waiting")) handKey.current = st.round; // only the first deal (waiting -> voting) or entering the room builds a hand: later voting states and Deal next round keep it, so no deal-in replays
-        if (st.revealAgree && prevSt.current && !prevSt.current.revealed) pop("🤝", st.players.map((p) => p.id)); // handshake on every seat, only on the move into revealed
+        agreeTok.current++;
+        agree.current = st.revealAgree && prevSt.current && !prevSt.current.revealed ? () => pop("🤝", st.players.map((p) => p.id)) : null; // handshake on every seat, only on the move into revealed, once everything has landed
         prevSt.current = st;
         setState(st);
         if (st.revealed || st.round !== round.current) setCues({});
