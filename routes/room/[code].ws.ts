@@ -3,7 +3,7 @@ import { env } from "void/env";
 import { defineRoom } from "void/ws";
 import { same } from "../../src/same";
 import { Registry } from "../../durable-objects/registry";
-import { clear, cleanName, connected, deal, DECK, expireAway, fits, fix, hover, join, leave, markAway, MAX_ROUNDS, net, newRoom, react, REACTIONS, rejoin, reveal, roomEnds, roomExpiry, seen, unwatch, view, vote, watch, type Player, type Room } from "../../src/room";
+import { clear, cleanName, connected, deal, DECK, expireAway, expireSilent, fits, fix, hover, join, leave, markAway, MAX_ROUNDS, net, newRoom, react, REACTIONS, rejoin, reveal, roomEnds, roomExpiry, seen, unwatch, view, vote, watch, type Player, type Room } from "../../src/room";
 import { MAX_BUCKETS, MAX_SOCKETS, TOUCH_MS } from "../../src/limits";
 
 const Card = z.enum(DECK);
@@ -94,8 +94,9 @@ async function settle(ctx: Hook, room: Room, gone: Player[], before: string | nu
 // Drops players whose away grace ran out. True when something changed.
 async function reap(ctx: Hook, room: Room, now: number) {
   const before = room.dealer;
-  const gone = expireAway(room, now);
-  if (!gone.length) return false;
+  const gone = expireAway(room, now), quiet = expireSilent(room, now);
+  for (const c of ctx.room.getConnections()) if (quiet.some((p) => p.id === pid(c))) await c.close(1000, "silent"); // onClose then keeps the seat as away (the 20s grace runs from here)
+  if (!gone.length && !quiet.length) return false;
   await settle(ctx, room, gone, before, true); // nobody left at all: the room ends now
   return true;
 }
@@ -167,8 +168,8 @@ export default defineRoom({
     fix(room); // rooms stored by older versions
     rooms.set(ctx.id, room);
     room.active = now; // any client message counts as activity; persisted at most once a minute
+    seen(room, id, now); // before the reap: a sender is never "silent"
     if (await reap(ctx, room, now) && !room.players.length) { room = newRoom(now); rooms.set(ctx.id, room); } // grace-expired away seats go before this message is handled; nobody left: a fresh room
-    seen(room, id, now);
     if (netSig.has(ctx.id) && netSig.get(ctx.id) !== sig(room, now)) await push(ctx, room, now); // a message from a slow player: ok again, tell the room now
     if (now - (touched.get(ctx.id) ?? 0) >= TOUCH_MS && room.players.length) {
       touched.set(ctx.id, now);

@@ -4,7 +4,7 @@ export type Card = (typeof DECK)[number];
 export const HIDDEN: readonly Card[] = ["0", "34", "55", "110"]; // fanned out from "?" in the hand
 export const REACTIONS = ["👍", "👎", "😂", "🤔", "😮", "🎉", "☕", "🔥"] as const;
 export type Reaction = (typeof REACTIONS)[number];
-import { AWAY_GRACE_MS, IDLE_MS, MAX_PLAYERS, MAX_ROUNDS, MAX_ROOM_BYTES, MAX_SPECTATORS, SLOW_MS, TTL_MS } from "./limits.ts";
+import { AWAY_GRACE_MS, IDLE_MS, MAX_PLAYERS, MAX_ROUNDS, MAX_ROOM_BYTES, MAX_SPECTATORS, SILENT_KICK_MS, SLOW_MS, TTL_MS } from "./limits.ts";
 export { MAX_PLAYERS, MAX_ROUNDS, MAX_SPECTATORS };
 
 export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number }; cid?: string; seen?: number; away?: number; lag?: boolean };
@@ -58,6 +58,9 @@ export function seen(room: Room, id: string, now: number, lag?: boolean) {
   const p = room.players.find((p) => p.id === id);
   if (p) { p.seen = now; p.lag = !!lag; } // any message clears a slow report; only a ping can set it
 }
+/** Open-socket players with no message at all for SILENT_KICK_MS: marked away now (the caller closes their sockets). Returns them. */
+export const expireSilent = (room: Room, now = Date.now()): Player[] =>
+  room.players.filter((p) => !p.away && now - (p.seen ?? now) >= SILENT_KICK_MS).map((p) => { p.away = now; return p; });
 /** Removes players whose grace ran out (dealer handoff as for a Leave). Returns them. */
 export const expireAway = (room: Room, now = Date.now()): Player[] =>
   room.players.filter((p) => p.away && now - p.away >= AWAY_GRACE_MS).flatMap((p) => leave(room, p.id) ?? []);

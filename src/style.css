@@ -25,7 +25,7 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 
 .table { display:flex; flex-wrap:wrap; gap:22px 18px; justify-content:center; padding:24px 8px; min-height:190px; }
 .seat { width:92px; text-align:center; position:relative; animation: slidein .5s cubic-bezier(.2,.9,.25,1.15) backwards; }
-.table.in .seat { animation:none; } /* the whole table slides in with the room */
+.table.in .seat, .table.nb .seat { animation:none; } /* the whole table slides in with the room */
 /* hover/focus grow: transition only. The deal-in uses fill-mode backwards: a finished `both`/`forwards` animation keeps overriding the transform, so the hover snapped instead of easing. */
 .seat { transition:transform .22s cubic-bezier(.34,1.56,.64,1), filter .3s; }
 .seat:hover, .seat:focus-within { transform:scale(1.1) rotate(1.5deg); z-index:30; }
@@ -57,7 +57,11 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .tag.tie { background:#7fd6ff; }
 .vrow.tied { border:3px double #7fd6ff; background:#7fd6ff1f; box-shadow:0 0 18px 2px #7fd6ffaa, 4px 4px 0 #000; }
 .rcards { display:flex; flex-wrap:wrap; gap:12px; }
-.rcard { width:78px; text-align:center; transition:transform .5s cubic-bezier(.34,1.2,.64,1); }
+.rcard { width:78px; text-align:center; transition:transform .22s cubic-bezier(.34,1.56,.64,1), filter .3s; }
+/* Same hover as a seat: grow, tilt, raise, full name tag. */
+.rcard:hover, .rcard:focus-within, .vrow.none .nm:hover { transform:scale(1.1) rotate(1.5deg); z-index:30; }
+.rcard:hover .name, .rcard:focus-within .name { margin-inline:-70px; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; background:#000b; }
+.vrow.none .nm { transition:transform .22s cubic-bezier(.34,1.56,.64,1); }
 .rcard .card { width:56px; height:78px; font-size:1.5rem; }
 .rcard .name { font-size:.95rem; font-weight:700; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rcard.own .card { outline:3px solid var(--gold); outline-offset:2px; }
@@ -92,7 +96,8 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .score b { font-size:4rem; color:var(--gold); text-shadow:4px 4px 0 #000; display:block; }
 .banner { animation: pop .6s cubic-bezier(.2,1.6,.4,1) both; font-size:1.6rem; display:inline-block; background:var(--gold); color:var(--ink); border:3px solid #000; padding:4px 14px; font-weight:900; transform:rotate(-3deg); }
 .toasts { position:fixed; bottom:12px; left:12px; right:12px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; pointer-events:none; }
-.toast { background:var(--paper); color:var(--ink); border:3px solid #000; padding:6px 12px; font-weight:700; animation: slidein .5s cubic-bezier(.2,.9,.25,1.15) backwards; }
+.toast { background:var(--paper); color:var(--ink); border:3px solid #000; padding:6px 12px; font-weight:700; animation: toastin .3s cubic-bezier(.34,1.56,.64,1) backwards; }
+@keyframes toastin { from { transform:translateX(-24px) scale(.96); } }
 
 /* Entrance: slides in from outside the view on the right with momentum (overshoots, settles). Fill-mode backwards only, so later transform transitions still run. --d staggers the first room load. */
 .in { animation: slidein .5s cubic-bezier(.2,.9,.25,1.15) backwards; animation-delay: calc(var(--d, 0) * 50ms); }
@@ -251,7 +256,6 @@ html[data-nav="back"]::view-transition-new(page) { animation-name:slide-in-left;
 
 /* Network state: a slow or lost connection greys the affected seat and name (screen readers get the text from the seat's label); our own state is a full-page veil over the frozen page. */
 .seat.dim, .rcard.dim { filter:grayscale(1) contrast(.6); }
-.rcard.dim { transition:transform .5s cubic-bezier(.34,1.2,.64,1), filter .3s; }
 .netveil { position:fixed; inset:0; z-index:100; display:grid; place-items:center; padding:16px; background:#808080b3; }
 .netveil p { max-width:28em; margin:0; padding:16px 20px; text-align:center; font-weight:700; font-size:1.2rem; color:var(--ink); background:var(--paper); border:3px solid #000; box-shadow:6px 6px 0 #000; }
 button:disabled { cursor:not-allowed; }

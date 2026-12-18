@@ -1,8 +1,8 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { AWAY_GRACE_MS, MAX_PLAYERS, SLOW_MS, MAX_ROUNDS } from "./limits.ts";
+import { AWAY_GRACE_MS, MAX_PLAYERS, SILENT_KICK_MS, SLOW_MS, MAX_ROUNDS } from "./limits.ts";
 import { markEmpty, probeDue, reserve, type Rooms } from "./registry.ts";
-import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, roomEnds, stats, unwatch, view, vote, watch , connected, expireAway, markAway, net, rejoin, seen } from "./room.ts";
+import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, roomEnds, stats, unwatch, view, vote, watch , connected, expireAway, expireSilent, markAway, net, rejoin, seen } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -288,6 +288,14 @@ const gone = expireAway(dr, T + 50_000 + AWAY_GRACE_MS);
 assert.deepEqual(gone.map((p) => p.id), ["a", "b"]);
 assert.ok(dr.dealer === "c" && dr.players.length === 1 && connected(dr), "dealer handoff to the connected player");
 markAway(dr, "c", T + 200_000); assert.ok(!connected(dr), "only away seats left");
+// silent kick: an open socket with nothing sent for 30s becomes away, then the 20s grace removes it
+assert.equal(AWAY_GRACE_MS, 20_000); assert.equal(SILENT_KICK_MS, 30_000);
+const sk = newRoom(T); join(sk, "a", "A", undefined, T); join(sk, "b", "B", undefined, T); seen(sk, "a", T + 20_000);
+assert.deepEqual(expireSilent(sk, T + SILENT_KICK_MS - 1), [], "29.9s: nobody");
+assert.deepEqual(expireSilent(sk, T + SILENT_KICK_MS).map((p) => p.id), ["b"], "30s of nothing: b goes away, a (pinged at 20s) stays");
+assert.deepEqual(expireSilent(sk, T + SILENT_KICK_MS + 1), [], "not marked twice");
+assert.deepEqual(expireAway(sk, T + SILENT_KICK_MS + AWAY_GRACE_MS - 1), [], "grace still running");
+assert.deepEqual(expireAway(sk, T + SILENT_KICK_MS + AWAY_GRACE_MS).map((p) => p.id), ["b"], "removed 20s after");
 // away seats count against the cap
 const cap = newRoom(); for (let i = 0; i < MAX_PLAYERS; i++) { join(cap, "p" + i, "P" + i); markAway(cap, "p" + i); }
 assert.ok(!join(cap, "late", "Late"), "a full room of away players refuses a new player");

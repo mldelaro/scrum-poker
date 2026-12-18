@@ -180,7 +180,8 @@ assert.equal(f2.last().you, fid, "rejoin with the same client id: same seat");
 assert.ok(seat().net === "ok" && seat().voted && a.last().players.length === 3, "seat and vote restored, no extra seat");
 f2.ws.close(); await sleep(700);
 assert.equal(seat()?.net, "away", "away again");
-await sleep(60_000); a.send({ type: "ping" }); await sleep(600); // a heartbeat from anyone expires grace-ended seats
+for (let i = 0; i < 4; i++) { await sleep(5_100); a.send({ type: "ping" }); b.send({ type: "ping" }); } // a and b keep sending: 30s of silence would drop them too
+a.send({ type: "ping" }); await sleep(600); // a heartbeat from anyone expires grace-ended seats
 assert.ok(!seat() && a.last().players.length === 2, "after the grace the player is dropped");
 
 a.send({ type: "leave" }); await sleep(500);
@@ -210,8 +211,8 @@ assert.ok(!pbl.findLast((m) => m.type === "rooms").rooms.some((r) => r.code === 
 const late = client("Late"); late.ws.onopen = () => late.send({ type: "watch" }); await sleep(600);
 assert.ok(late.log.some((m) => m.type === "error" && m.code === "noroom"), "deleted room is empty: nothing to watch");
 
-// Empty room: Leave by everyone deletes at once; sockets closed without Leave keep their seats for the 60s grace, then the registry sweep deletes (registry sweep).
-const GRACE = 60_000; // keep in step with AWAY_GRACE_MS in src/limits.ts
+// Empty room: Leave by everyone deletes at once; sockets closed without Leave keep their seats for the 20s grace, then the registry sweep deletes (registry sweep).
+const GRACE = 20_000; // keep in step with AWAY_GRACE_MS in src/limits.ts
 async function lifecycle(how) {
   const rc = Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.random() * 24 | 0]).join("");
   const mk = (name) => { const ws = new WebSocket(`${base}/room/${rc}`), log = []; ws.onmessage = (e) => log.push(JSON.parse(e.data)); ws.onopen = () => ws.send(JSON.stringify({ type: "join", name })); return { ws, log }; };
