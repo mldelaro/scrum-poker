@@ -19,6 +19,8 @@ const NET_LABEL = { slow: "Slow", away: "Away" } as const;
 const NET_SR = { slow: "slow connection", away: "away" } as const; // greyed seats also say it in text
 // Per-tab secret that lets this tab take its seat back after a drop; the server never shares it.
 const seatKey = () => { try { return sessionStorage.getItem("poker-cid") ?? (sessionStorage.setItem("poker-cid", crypto.randomUUID()), sessionStorage.getItem("poker-cid")!); } catch { return crypto.randomUUID(); } };
+// A card that turns: .ff (value, face-up) and .bf (back); .fl plays the one-shot turn-down, .fh is the hover turn (transition only).
+const faces = (front: string, back: React.ReactNode) => <span className="fl"><span className="fh"><i className="ff">{front}</i><i className="bf">{back}</i></span></span>;
 const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 0/34/55/110 fan out from "?"
 
 export default function Room() {
@@ -58,6 +60,8 @@ export default function Room() {
   const rects = useRef(new Map<string, Box>());
   const snap = useRef(new Map<string, Box & { t: number }>()); // where a card was the instant it was picked (a drag drop point, or an open fan)
   const lastRound = useRef(0);
+  const prevSt = useRef<State | null>(null);
+  const turned = useRef<Record<string, number>>({}); // voteSeq of a card that just went from coffee (face-up) to a face-down pick: it turns
   const prevVoted = useRef(false);
 
   // FLIP, one physical copy: a card is [data-card] (hand button, own seat, own value row) or [data-pid] (others' rows). A [data-card] element that mounted
@@ -144,6 +148,8 @@ export default function Room() {
       if (m.type === "state") {
         if (left.current) return; // leaving: the room stays as it was for the slide out
         const st = m as unknown as State;
+        st.players.forEach((p) => { if (p.voted && !p.coffee && prevSt.current?.players.find((x) => x.id === p.id)?.coffee) turned.current[p.id] = p.voteSeq; });
+        prevSt.current = st;
         setState(st);
         if (st.revealed || st.round !== round.current) setCues({});
         const v = !!st.players.find((p) => p.id === st.you)?.voted;
@@ -388,8 +394,8 @@ export default function Room() {
               {peek && <div key={peek.seq} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
               {/* coffee is the one pick shown face-up before the reveal */}
               {coffee ? <div className={wig(p.id)}><div key={v ?? p.voteSeq} data-card={v ?? undefined} className="card" aria-hidden>☕</div></div>
-                : v ? <div className={wig(p.id)}><div key={v} data-card={v} role="img" aria-label={`Your card: ${label(v)}`} className="card back mine">♠<b className="pip" aria-hidden>{label(v)}</b></div></div>
-                : p.voted ? <div className={wig(p.id)}><div key={p.voteSeq} data-pid={p.id} className="card back" aria-hidden>♠</div></div>
+                : v ? <div className={wig(p.id)}><div key={v} data-card={v} role="img" aria-label={`Your card: ${label(v)}`} className="card back mine">{faces(label(v), <>♠<b className="pip" aria-hidden>{label(v)}</b></>)}</div></div>
+                : p.voted ? <div className={wig(p.id)}><div key={p.voteSeq} data-pid={p.id} className={`card back${turned.current[p.id] === p.voteSeq ? " turn" : ""}`} aria-hidden>{turned.current[p.id] === p.voteSeq ? faces("☕", "♠") : "♠"}</div></div>
                 : <div className="slot" aria-hidden>…</div>}
               {bubble(p.id)}
               {p.id === state.dealer && <div className="dealer-tag" aria-hidden>★ Dealer</div>}

@@ -24,8 +24,9 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .tip { margin:12px 0; padding:10px 16px; text-align:center; font-size:1.1rem; background:#000a; border:3px solid var(--gold); box-shadow:4px 4px 0 #000; }
 
 .table { display:flex; flex-wrap:wrap; gap:22px 18px; justify-content:center; padding:24px 8px; min-height:190px; }
-.seat { width:92px; text-align:center; position:relative; animation: deal .45s cubic-bezier(.2,1.4,.4,1) both; }
-.seat { transition:transform .18s cubic-bezier(.34,1.56,.64,1); } /* hover/focus grow: transition only, the deal-in animation is never toggled */
+.seat { width:92px; text-align:center; position:relative; animation: deal .45s cubic-bezier(.2,1.4,.4,1) backwards; }
+/* hover/focus grow: transition only. The deal-in uses fill-mode backwards: a finished `both`/`forwards` animation keeps overriding the transform, so the hover snapped instead of easing. */
+.seat { transition:transform .22s cubic-bezier(.34,1.56,.64,1), filter .3s; }
 .seat:hover, .seat:focus-within { transform:scale(1.1) rotate(1.5deg); z-index:30; }
 .seat:hover .name, .seat:focus-within .name { margin-inline:-70px; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; background:#000b; } /* name tag widens past the seat so up to 24 chars show */
 .seat .name { font-size:1rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:6px; }
@@ -163,6 +164,8 @@ input[aria-invalid="true"] { border-color:#ff6b6b; }
 .float { animation:float 6s ease-in-out infinite alternate; }
 @keyframes float { to { transform:rotate(.6deg) translateY(-2px); } }
 .float:hover, .float:focus-within { animation-play-state:paused; }
+.float .panel { transition:transform .2s cubic-bezier(.34,1.56,.64,1); }
+.float .panel:hover, .float .panel:focus-within { transform:scale(1.02); }
 .role-card { transition:transform .2s cubic-bezier(.34,1.56,.64,1); }
 .role-card:hover, .role-card:focus-within { transform:scale(1.03) rotate(1deg); }
 .role-card { display:flex; flex-direction:column; gap:10px; padding:14px; background:#0006; border:3px solid var(--paper); box-shadow:5px 5px 0 #000; }
@@ -179,6 +182,16 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 
 /* Card travel: the local card leaves the hand for the seat/row (one copy). Own seat card is moved by FLIP, so no mount animation; the pip is a self-only value marker. */
 .card.back.mine { animation:none; position:relative; }
+/* Card turn (3D): faces carry the look. Own picked card turns face-up on own-seat hover/focus (local only); a card going face-up to face-down turns down once (.35s). Reduced motion: the global rule makes it instant. */
+.card.back.mine, .card.back.turn { background:none; border:0; box-shadow:none; perspective:500px; }
+.fl, .fh { display:block; position:relative; width:100%; height:100%; transform-style:preserve-3d; }
+.fh { transition:transform .35s cubic-bezier(.34,1.2,.64,1); }
+.fl i { position:absolute; inset:0; display:grid; place-items:center; font-style:normal; backface-visibility:hidden; border:4px solid #000; box-shadow:4px 4px 0 #000; }
+.ff { transform:rotateY(180deg); background:var(--paper); color:var(--ink); }
+.fl .bf { background: repeating-linear-gradient(45deg, var(--maroon) 0 6px, var(--dark) 6px 12px); color:var(--gold); border-color:var(--gold); }
+.mine .fl, .turn .fl { animation:turndown .35s ease-in-out backwards; }
+@keyframes turndown { from { transform:rotateY(180deg); } }
+.seat.own:hover .fh, .seat.own:focus-within .fh { transform:rotateY(180deg); }
 .pip { position:absolute; top:-9px; left:-9px; min-width:26px; padding:0 4px; font-size:.95rem; line-height:1.4; color:var(--ink); background:var(--gold); border:2px solid #000; box-shadow:2px 2px 0 #000; }
 .hand .slot { width:78px; height:110px; opacity:.35; font-size:2rem; font-weight:900; }
 .vrow.none .name { font-size:1.15rem; }
@@ -233,7 +246,8 @@ html[data-nav="back"]::view-transition-new(page) { animation-name:slide-in-left;
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation:none !important; } }
 
 /* Network state: a slow or lost connection greys the affected seat and name (screen readers get the text from the seat's label); our own state is a full-page veil over the frozen page. */
-.seat.dim, .rcard.dim { filter:grayscale(1) contrast(.6); transition:filter .3s; }
+.seat.dim, .rcard.dim { filter:grayscale(1) contrast(.6); }
+.rcard.dim { transition:transform .5s cubic-bezier(.34,1.2,.64,1), filter .3s; }
 .netveil { position:fixed; inset:0; z-index:100; display:grid; place-items:center; padding:16px; background:#808080b3; }
 .netveil p { max-width:28em; margin:0; padding:16px 20px; text-align:center; font-weight:700; font-size:1.2rem; color:var(--ink); background:var(--paper); border:3px solid #000; box-shadow:6px 6px 0 #000; }
 button:disabled { cursor:not-allowed; }
