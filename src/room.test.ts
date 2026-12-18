@@ -266,11 +266,10 @@ assert.equal(net(dr.players[0], T + SLOW_MS + 1), "slow", "a player who joined a
 dr.phase = "voting"; vote(dr, "a", "5"); vote(dr, "b", "8");
 for (const id of ["a", "b", "c"]) seen(dr, id, T);
 assert.deepEqual(view(dr, "c", T + 1000).players.map((p) => p.net), ["ok", "ok", "ok"]);
-assert.equal(view(dr, "c", T + 1000).players[0].seenAgo, 1000, "seenAgo: server-relative age of the last sign of life, for the client-side 1s timer");
-assert.equal(SLOW_MS, 6000, "others grey after 6s");
-assert.equal(net(dr.players[0], T + SLOW_MS), "ok", "exactly SLOW_MS is still ok");
-assert.equal(net(dr.players[0], T + SLOW_MS + 1), "slow", "no sign of life past SLOW_MS: slow");
-seen(dr, "a", T + SLOW_MS + 1); assert.equal(net(dr.players[0], T + SLOW_MS + 2), "ok", "a heartbeat clears slow");
+assert.equal(SLOW_MS, 10_000, "others grey after 10s of silence");
+assert.equal(net(dr.players[0], T + 9_900), "ok", "9.9s of silence is still ok");
+assert.equal(net(dr.players[0], T + SLOW_MS), "slow", "10s of silence: slow");
+seen(dr, "a", T + SLOW_MS); assert.equal(net(dr.players[0], T + SLOW_MS + 1), "ok", "any message clears slow");
 seen(dr, "a", T + 20_000, true); assert.equal(net(dr.players[0], T + 20_001), "slow", "own slow report");
 seen(dr, "a", T + 21_000); assert.equal(net(dr.players[0], T + 21_001), "ok", "any later message (no slow flag) clears the self-report");
 // away: dealer a loses the socket; seat, vote and dealer role stay; counts include it

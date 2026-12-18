@@ -4,11 +4,11 @@ import { DECK, groupRows, MAX_ROUNDS, handCards, HIDDEN, inferno, REACTIONS, typ
 import { DisplayName, loadName } from "../../src/DisplayName";
 import { hooks, useGo, useOnline } from "../../src/nav";
 import { Overlay } from "../../src/Overlay";
-import { LINK_SLOW_MS, PING_MS, SLOW_MS, SLOW_RTT_MS } from "../../src/limits";
+import { LINK_SLOW_MS, PING_MS, SLOW_RTT_MS } from "../../src/limits";
 
 type Net = "ok" | "slow" | "away";
 type Link = "ok" | "slow" | "reconnecting"; // own connection to the room
-type Player = { id: string; name: string; net: Net; seenAgo: number; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
+type Player = { id: string; name: string; net: Net; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
 type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; history: { round: number; majority: Card[] }[]; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
@@ -29,10 +29,9 @@ export default function Room() {
   const [code, setCode] = useState("");
   const [name, setName] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [raw, setState] = useState<(State & { at: number }) | null>(null);
-  const [tick, setTick] = useState(0); // 1s clock: others' seats grey once the last sign of life (seenAgo + time since the state arrived) passes SLOW_MS, without waiting for a push
-  useEffect(() => { if (!raw) return; const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t); }, [!raw]);
-  const state = useMemo(() => raw && { ...raw, players: raw.players.map((p) => (p.net === "ok" && p.id !== raw.you && p.seenAgo + Date.now() - raw.at > SLOW_MS ? { ...p, net: "slow" as Net } : p)) }, [raw, tick]);
+  const [raw, setState] = useState<State | null>(null);
+  // Others grey only on server-confirmed state (away, or slow = 10s of silence). While our own link is slow or reconnecting that state may be stale, so nobody greys (our overlay covers it).
+  const state = useMemo(() => raw && (ro || link === "slow" ? { ...raw, players: raw.players.map((p) => (p.id === raw.you ? p : { ...p, net: "ok" as Net })) } : raw), [raw, ro, link]);
   const [cues, setCues] = useState<Record<string, { on: boolean; slot: number; seq: number }>>({}); // value-less: where the marker sits means nothing
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [error, setError] = useState("");
@@ -145,7 +144,7 @@ export default function Room() {
       if (m.type === "state") {
         if (left.current) return; // leaving: the room stays as it was for the slide out
         const st = m as unknown as State;
-        setState({ ...st, at: Date.now() });
+        setState(st);
         if (st.revealed || st.round !== round.current) setCues({});
         const v = !!st.players.find((p) => p.id === st.you)?.voted;
         if (st.round !== round.current || (prevVoted.current && !v)) setMine(null); // new deal or "clear": the card goes home

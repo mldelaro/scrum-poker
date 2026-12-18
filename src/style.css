@@ -26,7 +26,7 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .table { display:flex; flex-wrap:wrap; gap:22px 18px; justify-content:center; padding:24px 8px; min-height:190px; }
 .seat { width:92px; text-align:center; position:relative; animation: deal .45s cubic-bezier(.2,1.4,.4,1) both; }
 .seat { transition:transform .18s cubic-bezier(.34,1.56,.64,1); } /* hover/focus grow: transition only, the deal-in animation is never toggled */
-.seat:hover, .seat:focus-within { transform:scale(1.1); z-index:30; }
+.seat:hover, .seat:focus-within { transform:scale(1.1) rotate(1.5deg); z-index:30; }
 .seat:hover .name, .seat:focus-within .name { margin-inline:-70px; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; background:#000b; } /* name tag widens past the seat so up to 24 chars show */
 .seat .name { font-size:1rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:6px; }
 /* Own seat: gold frame + glow, lifted, plus a text plate (not color alone). No animation property, so the deal-in keeps working. */
@@ -161,7 +161,7 @@ input[aria-invalid="true"] { border-color:#ff6b6b; }
 .roles { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px; margin-top:8px; }
 /* Home: the whole box floats like a hand card (own subtle keyframes, 6s; paused while hovered or focused, never restarted); each role card enlarges and tilts via transition on its own layer. */
 .float { animation:float 6s ease-in-out infinite alternate; }
-@keyframes float { to { transform:rotate(.3deg) translateY(-2px); } }
+@keyframes float { to { transform:rotate(.6deg) translateY(-2px); } }
 .float:hover, .float:focus-within { animation-play-state:paused; }
 .role-card { transition:transform .2s cubic-bezier(.34,1.56,.64,1); }
 .role-card:hover, .role-card:focus-within { transform:scale(1.03) rotate(1deg); }

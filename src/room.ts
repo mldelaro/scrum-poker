@@ -10,7 +10,7 @@ export { MAX_PLAYERS, MAX_ROUNDS, MAX_SPECTATORS };
 export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number }; cid?: string; seen?: number; away?: number; lag?: boolean };
 /** Network status others see. away = socket closed, seat kept for AWAY_GRACE_MS. slow = no sign of life for SLOW_MS on an open socket, or the player reports a slow round trip. */
 export type Net = "ok" | "slow" | "away";
-export const net = (p: Player, now = Date.now()): Net => (p.away ? "away" : p.lag || now - (p.seen ?? now) > SLOW_MS ? "slow" : "ok");
+export const net = (p: Player, now = Date.now()): Net => (p.away ? "away" : p.lag || now - (p.seen ?? now) >= SLOW_MS ? "slow" : "ok");
 export type Phase = "waiting" | "voting" | "revealed";
 /** name null = anonymous. */
 export type Spectator = { id: string; name: string | null };
@@ -215,7 +215,6 @@ export function view(room: Room, you: string, now = Date.now()) {
       name: p.name,
       voted: !!p.vote,
       net: net(p, now),
-      seenAgo: Math.max(0, now - (p.seen ?? now)), // server-relative age of the last sign of life: clients keep counting from when the state arrived, so a silent player greys without any push
       coffee: p.vote === "coffee", // the one value shown face-up during voting
       voteSeq: p.voteSeq ?? 0,
       vote: room.phase === "revealed" ? p.vote : null,
