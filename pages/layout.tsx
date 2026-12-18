@@ -3,7 +3,7 @@ import { Link } from "@void/react";
 import { hooks, mark } from "../src/nav";
 import "../src/style.css";
 
-// Shared header on every page: the title is the way home (inside a room that counts as Leave). Also registers the service worker (production only).
+// Shared header (inside .shell, the element the page transition slides) on every page: the title is the way home (inside a room that counts as Leave). Also registers the service worker (production only).
 export default function Layout({ children }: { children: ReactNode }) {
   const [fresh, setFresh] = useState(false);
   useEffect(() => {
@@ -15,7 +15,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     return () => navigator.serviceWorker.removeEventListener("message", onMsg);
   }, []);
   return (
-    <>
+    <div className="shell">
       <header className="top">
         <h1>
           <Link href="/" aria-label="Scrum Poker home" onNavigate={(e) => { if (hooks.leaveHome?.()) e.preventDefault(); else mark("/"); }}>Scrum <span>Poker</span></Link>
@@ -23,6 +23,6 @@ export default function Layout({ children }: { children: ReactNode }) {
       </header>
       {fresh && <p className="panel update" role="status">A new version is available. <button onClick={() => location.reload()}>Reload</button></p>}
       {children}
-    </>
+    </div>
   );
 }

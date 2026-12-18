@@ -53,10 +53,10 @@ export function markAway(room: Room, id: string, now = Date.now()): boolean {
   if (p) p.away = now;
   return !!p;
 }
-/** Heartbeat or any message from a player; lag = the player's own report of a slow round trip. */
+/** Heartbeat or any message from a player; lag = the player's own report of a slow round trip (only a ping carries it). */
 export function seen(room: Room, id: string, now: number, lag?: boolean) {
   const p = room.players.find((p) => p.id === id);
-  if (p) { p.seen = now; if (lag !== undefined) p.lag = lag; }
+  if (p) { p.seen = now; p.lag = !!lag; } // any message clears a slow report; only a ping can set it
 }
 /** Removes players whose grace ran out (dealer handoff as for a Leave). Returns them. */
 export const expireAway = (room: Room, now = Date.now()): Player[] =>

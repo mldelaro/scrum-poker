@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { DisplayName, loadName } from "../src/DisplayName";
 import { useGo, useOnline } from "../src/nav";
+import { Overlay } from "../src/Overlay";
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), (n) => ALPHABET[n % ALPHABET.length]).join("");
@@ -40,10 +41,10 @@ export default function Home() {
 
   return (
     <main>
+      <Overlay show={!online} />
       <p>Blind story-point estimates. Nobody sees a card until the dealer reveals. No sign-in, nothing stored.</p>
-      {!online && <p role="status" className="panel offline">You're offline. Dealing and joining need a connection.</p>}
       {closed in CLOSED && <p role="alert" className="panel">{CLOSED[closed]}</p>}
-      <div className="panel" role="group" aria-label="Choose a name and a role">
+      <div className="float"><div className="panel" role="group" aria-label="Choose a name and a role">
         <DisplayName value={name} onChange={(v) => { setName(v); setErr((x) => ({ ...x, name: undefined })); }} error={err.name} />
         <div className="roles">
           <form className="role-card" aria-labelledby="r-deal" onSubmit={(e) => { e.preventDefault(); go("deal"); }}>
@@ -75,7 +76,7 @@ export default function Home() {
             <button type="submit" className="alt" disabled={!online}>Join as spectator</button>
           </form>
         </div>
-      </div>
+      </div></div>
     </main>
   );
 }

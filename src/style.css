@@ -13,8 +13,8 @@ h1 span { color:var(--gold); }
 .row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
 input { font:inherit; font-size:1.1rem; padding:10px 12px; border:3px solid #000; background:var(--paper); color:var(--ink); min-width:0; }
 button, .btn { font:inherit; font-weight:700; font-size:1.05rem; text-transform:uppercase; padding:10px 18px; cursor:pointer;
-  color:var(--ink); background:var(--gold); border:3px solid #000; box-shadow:0 5px 0 #000; transition:transform .08s, box-shadow .08s; }
-button:hover:not(:disabled) { transform:translateY(-2px) rotate(-1deg); }
+  color:var(--ink); background:var(--gold); border:3px solid #000; box-shadow:0 5px 0 #000; transition:transform .18s cubic-bezier(.34,1.56,.64,1), box-shadow .08s; }
+button:hover:not(:disabled), button:focus-visible:not(:disabled) { transform:translateY(-2px) rotate(-1deg) scale(1.04); }
 button:active:not(:disabled) { transform:translateY(4px); box-shadow:0 1px 0 #000; }
 button:disabled { opacity:.55; cursor:not-allowed; }
 .alt { background:var(--paper); }
@@ -156,6 +156,11 @@ a.btn { display:inline-block; text-decoration:none; }
 input[aria-invalid="true"] { border-color:#ff6b6b; }
 .codein { text-transform:uppercase; letter-spacing:.2em; font-weight:900; max-width:9em; }
 .roles { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px; margin-top:8px; }
+/* Home: the whole box floats like a hand card (same idle keyframes; paused while hovered or focused, never restarted); each role card enlarges and tilts via transition on its own layer. */
+.float { animation:idle 3s ease-in-out infinite alternate; }
+.float:hover, .float:focus-within { animation-play-state:paused; }
+.role-card { transition:transform .2s cubic-bezier(.34,1.56,.64,1); }
+.role-card:hover, .role-card:focus-within { transform:scale(1.03) rotate(1deg); }
 .role-card { display:flex; flex-direction:column; gap:10px; padding:14px; background:#0006; border:3px solid var(--paper); box-shadow:5px 5px 0 #000; }
 .role-card h2 { margin:0; color:var(--gold); text-shadow:2px 2px 0 #000; }
 .role-card p { margin:0; flex:1; }
@@ -179,8 +184,8 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 .bar { position:relative; z-index:20; }
 .bar button { text-transform:none; font-weight:700; font-size:1rem; padding:6px 12px; color:#fffd; background:#ffffff14; border:2px solid #fff4; box-shadow:none; }
-.bar button:hover:not(:disabled) { transform:none; background:#ffffff26; border-color:#fff9; }
-.bar button:active:not(:disabled) { transform:none; box-shadow:none; }
+.bar button:hover:not(:disabled), .bar button:focus-visible:not(:disabled) { transform:scale(1.04); background:#ffffff26; border-color:#fff9; }
+.bar button:active:not(:disabled) { transform:scale(1.04); box-shadow:none; }
 .chip { display:inline-flex; align-items:center; gap:8px; }
 .chip button { display:inline-flex; padding:6px; }
 .chip .code { font-size:1.5rem; line-height:1.2; }
@@ -192,12 +197,12 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .pop ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
 .pop li { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .pop .anon { font-style:italic; opacity:.85; }
 .bar button.leave { margin-left:auto; display:inline-flex; align-items:center; gap:6px; background:transparent; color:#fff9; border-color:#fff3; text-transform:uppercase; font-size:.9rem; }
-.bar button.leave:hover:not(:disabled), .bar button.leave:focus-visible { color:#ff8a8a; border-color:#ff6b6b; background:#ff6b6b22; }
+.bar button.leave:hover:not(:disabled), .bar button.leave:focus-visible { transform:scale(1.12) rotate(-3deg); color:#ff8a8a; border-color:#ff6b6b; background:#ff6b6b22; }
 .strip { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:baseline; margin:12px 0 0; padding:6px 14px; background:#0007; border-left:6px solid var(--gold); font-weight:700; }
 .strip b { color:var(--gold); text-transform:uppercase; letter-spacing:.06em; }
 .strip { position:relative; z-index:20; }
 .strip .round { font:inherit; font-weight:700; color:var(--gold); text-transform:uppercase; letter-spacing:.06em; background:transparent; border:2px solid #fff4; padding:2px 10px; box-shadow:none; }
-.strip .round:hover:not(:disabled) { transform:none; background:#ffffff26; }
+.strip .round:hover:not(:disabled) { transform:scale(1.04); background:#ffffff26; }
 .strip .pop { max-height:240px; overflow:auto; font-weight:400; text-transform:none; letter-spacing:0; }
 
 /* App header (shared layout): the title is the link home */
@@ -209,25 +214,22 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .pitboss-title { font-size:clamp(1.6rem,5vw,2.4rem); margin:.2em 0; text-shadow:3px 3px 0 #000; } .pitboss-title span { color:var(--gold); }
 .update { display:flex; gap:12px; align-items:center; max-width:928px; margin:12px auto 0; }
 
-/* Page slide: only <main> moves (header stays). Forward (deeper) slides left, back slides right. Skipped for reduced motion; browsers without View Transitions swap instantly. Room card layers are inside <main> but never animate separately. */
-main { view-transition-name:page; }
-::view-transition-old(root), ::view-transition-new(root) { animation:none; mix-blend-mode:normal; }
-::view-transition-old(page), ::view-transition-new(page) { animation-duration:.28s; animation-timing-function:cubic-bezier(.2,.8,.2,1); animation-fill-mode:both; mix-blend-mode:normal; }
-html[data-nav="fwd"]::view-transition-old(page) { animation-name:slide-out-left; }
-html[data-nav="fwd"]::view-transition-new(page) { animation-name:slide-in-right; }
-html[data-nav="back"]::view-transition-old(page) { animation-name:slide-out-right; }
-html[data-nav="back"]::view-transition-new(page) { animation-name:slide-in-left; }
-@keyframes slide-out-left { to { transform:translateX(-60px); opacity:0; } }
-@keyframes slide-in-right { from { transform:translateX(60px); opacity:0; } }
-@keyframes slide-out-right { to { transform:translateX(60px); opacity:0; } }
-@keyframes slide-in-left { from { transform:translateX(-60px); opacity:0; } }
+/* Page slide: the whole page (.shell: header and content) travels as one strip, never faded (opacity stays 1). Entering a room or the pit boss (fwd) moves everything RIGHT: the old page leaves to the right, the new one arrives from the left. Leaving (back) moves everything LEFT. The overshoot curve gives momentum and a settle. Reduced motion: instant. Browsers without View Transitions swap instantly. */
+.shell { view-transition-name:page; }
+::view-transition-old(root), ::view-transition-new(root) { animation:none; animation-name:none; mix-blend-mode:normal; }
+::view-transition-old(page), ::view-transition-new(page) { animation-duration:.45s; animation-timing-function:cubic-bezier(.2,.9,.25,1.15); animation-fill-mode:both; mix-blend-mode:normal; }
+html[data-nav="fwd"]::view-transition-old(page) { animation-name:slide-out-right; }
+html[data-nav="fwd"]::view-transition-new(page) { animation-name:slide-in-left; }
+html[data-nav="back"]::view-transition-old(page) { animation-name:slide-out-left; }
+html[data-nav="back"]::view-transition-new(page) { animation-name:slide-in-right; }
+@keyframes slide-out-left { to { transform:translateX(-100vw); } }
+@keyframes slide-in-right { from { transform:translateX(100vw); } }
+@keyframes slide-out-right { to { transform:translateX(100vw); } }
+@keyframes slide-in-left { from { transform:translateX(-100vw); } }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation:none !important; } }
 
-/* Network states */
-.offline, .netbar { font-weight:700; }
-.netbar { margin:8px 0; padding:6px 14px; background:#0007; border-left:6px solid var(--gold); }
-.netbar.off { border-left-color:#ff6b6b; }
-.nettag { font-size:.8rem; font-weight:900; text-transform:uppercase; letter-spacing:.05em; color:var(--ink); background:var(--gold); border:2px solid #000; padding:0 6px; margin-top:4px; }
-.nettag.away { background:#ccc; }
-.seat.away { opacity:.55; filter:grayscale(.6); }
+/* Network state: a slow or lost connection greys the affected seat and name (screen readers get the text from the seat's label); our own state is a full-page veil over the frozen page. */
+.seat.dim, .rcard.dim { filter:grayscale(1) contrast(.6); transition:filter .3s; }
+.netveil { position:fixed; inset:0; z-index:100; display:grid; place-items:center; padding:16px; background:#808080b3; }
+.netveil p { max-width:28em; margin:0; padding:16px 20px; text-align:center; font-weight:700; font-size:1.2rem; color:var(--ink); background:var(--paper); border:3px solid #000; box-shadow:6px 6px 0 #000; }
 button:disabled { cursor:not-allowed; }

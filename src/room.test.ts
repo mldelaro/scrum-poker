@@ -269,7 +269,7 @@ assert.equal(net(dr.players[0], T + SLOW_MS), "ok", "exactly SLOW_MS is still ok
 assert.equal(net(dr.players[0], T + SLOW_MS + 1), "slow", "no sign of life past SLOW_MS: slow");
 seen(dr, "a", T + SLOW_MS + 1); assert.equal(net(dr.players[0], T + SLOW_MS + 2), "ok", "a heartbeat clears slow");
 seen(dr, "a", T + 20_000, true); assert.equal(net(dr.players[0], T + 20_001), "slow", "own slow report");
-seen(dr, "a", T + 21_000, false); assert.equal(net(dr.players[0], T + 21_001), "ok");
+seen(dr, "a", T + 21_000); assert.equal(net(dr.players[0], T + 21_001), "ok", "any later message (no slow flag) clears the self-report");
 // away: dealer a loses the socket; seat, vote and dealer role stay; counts include it
 markAway(dr, "a", T + 30_000);
 assert.equal(dr.dealer, "a", "dealer stays during the grace");

@@ -169,6 +169,7 @@ export default defineRoom({
     room.active = now; // any client message counts as activity; persisted at most once a minute
     if (await reap(ctx, room, now) && !room.players.length) { room = newRoom(now); rooms.set(ctx.id, room); } // grace-expired away seats go before this message is handled; nobody left: a fresh room
     seen(room, id, now);
+    if (netSig.has(ctx.id) && netSig.get(ctx.id) !== sig(room, now)) await push(ctx, room, now); // a message from a slow player: ok again, tell the room now
     if (now - (touched.get(ctx.id) ?? 0) >= TOUCH_MS && room.players.length) {
       touched.set(ctx.id, now);
       await ctx.storage.put("room", room);
