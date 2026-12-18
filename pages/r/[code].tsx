@@ -27,8 +27,17 @@ const BACK = { backgroundImage: "repeating-linear-gradient(45deg, #8C1D40 0 6px,
 const turn = (el: HTMLElement, t0: string, t1: string, toFront: boolean, fill?: FillMode) => {
   const c = getComputedStyle(el), front = { backgroundImage: c.backgroundImage, color: c.color, borderColor: c.borderColor }, [a, b] = toFront ? [BACK, front] : [front, BACK];
   const pv = (deg: number) => `perspective(600px) rotateY(${deg}deg)`;
-  return el.animate([{ ...a, transform: t0 + pv(toFront ? 180 : 0), offset: 0 }, { ...a, offset: 0.5 }, { ...b, offset: 0.501 }, { ...b, transform: t1 + pv(toFront ? 0 : 180), offset: 1 }], { duration: 500, easing: "cubic-bezier(.34,1.2,.64,1)", fill });
+  return el.animate([{ ...a, transform: t0 + pv(toFront ? 180 : 0), offset: 0 }, { ...a, offset: 0.5 }, { ...b, offset: 0.501 }, { ...b, transform: t1 + pv(toFront ? 0 : 180), offset: 1 }], { duration: 650, easing: "cubic-bezier(.34,1.2,.64,1)", fill });
 };
+// Revealed re-vote choreography. Rows shown = a staged copy of the real rows: a new value's row fades in first (the others FLIP to make room), then the card moves in;
+// an emptied row stays until its card has left, then fades out and the rows below FLIP up. Steps: 1 new rows in, 2 cards move, 3 emptied rows fade, 0 settled.
+type DRow = { card: Card; ids: string[]; st?: "in" | "out" };
+type View = { k: string; step: number; rows: DRow[]; tgt: DRow[]; gone: DRow[] };
+const NOVIEW: View = { k: "", step: 0, rows: [], tgt: [], gone: [] };
+const byDeck = (rs: DRow[]) => [...rs].sort((a, b) => DECK.indexOf(a.card) - DECK.indexOf(b.card));
+const STEP_MS = [320, 700, 300]; // fade-in, card travel, fade-out
+const advance = (v: View): View => v.step === 1 ? { ...v, step: v.gone.length ? 2 : 0, rows: byDeck([...v.tgt, ...v.gone]) }
+  : v.step === 2 ? { ...v, step: 3, rows: byDeck([...v.tgt, ...v.gone.map((r) => ({ ...r, st: "out" as const }))]) } : { ...v, step: 0, rows: v.tgt, gone: [] };
 const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 0/34/55/110 fan out from "?"
 
 export default function Room() {
@@ -78,6 +87,7 @@ export default function Room() {
   const prevSt = useRef<State | null>(null);
   const turned = useRef<Record<string, number>>({}); // voteSeq of a card that just went from coffee (face-up) to a face-down pick: it turns
   const prevVoted = useRef(false);
+  const [vw, setVw] = useState<View>(NOVIEW);
   const firstTable = useRef<boolean | null | 0>(null); // table (true) or rows (false) shown on the first state; 0 once that view was replaced
 
   // FLIP, one physical copy: a card is [data-card] (hand button, own seat, own value row) or [data-pid] (others' rows). A [data-card] element that mounted
@@ -89,7 +99,7 @@ export default function Room() {
     lastDeal.current = deal;
     lastPhase.current = state?.phase;
     const rm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const next = new Map<string, Box>(), slots = new Map<string, DOMRect>();
+    const next = new Map<string, Box>(), slots = new Map<string, DOMRect>(), shifts = new Map<Element, { x: number; y: number }>(), late: (() => void)[] = []; // shifts: rows that FLIP this render (cards inside subtract the row's shift); late: row transforms applied after every rect is measured
     document.querySelectorAll<HTMLElement>("[data-pid],[data-card],[data-slot],[data-seat],[data-rc]").forEach((el) => {
       const d = el.dataset, key = d.card ? "c" + d.card : d.slot ? "s" + d.slot : d.seat ? "t" + d.seat : d.pid ?? "t" + d.rc; // t<id>: a player's seat (voting) or row card (revealed)
       if (el.closest(".in")?.getAnimations().length) return; // inside an entering block: its rect is mid-slide
@@ -106,25 +116,33 @@ export default function Room() {
       else if (o && (d.slot || d.flip || (d.seat && (o.el as HTMLElement).dataset.rc)) && (o.x !== box.x || o.y !== box.y)) from = o;
       if (!from || el.getAnimations().some((a) => "animationName" in a)) return;
       // A move's start rect is recorded mid-flight: once it has landed, record where it really rests.
-      const rest = () => setTimeout(() => { const e = rects.current.get(key), b = el.getBoundingClientRect(); if (e?.el === el) Object.assign(e, { x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height }); }, 650);
+      const rest = () => setTimeout(() => { const e = rects.current.get(key), b = el.getBoundingClientRect(); if (e?.el === el) Object.assign(e, { x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height }); }, 800);
+      let sh: { x: number; y: number } | undefined, a: Element | null = el.parentElement;
+      while (a && !(sh = shifts.get(a))) a = a.parentElement;
+      const sx = sh?.x ?? 0, sy = sh?.y ?? 0;
       const fromSeat = !rm && !!from.s; // a face-down card on a seat: it turns face-up on its way
       if (d.card && fromSeat && el.matches("button.card, .rcard .card")) { // hand (clear / re-pick) or own row (reveal): centre-based FLIP so the turn spins on the card's own centre
-        const dx = from.x + from.w / 2 - (box.x + box.w / 2), dy = from.y + from.h / 2 - (box.y + box.h / 2); 
+        const dx = from.x + from.w / 2 - (box.x + box.w / 2) - sx, dy = from.y + from.h / 2 - (box.y + box.h / 2) - sy;
         rest();
         turn(el, `translate(${dx}px, ${dy}px) scale(${from.w / box.w}, ${from.h / box.h}) `, "translate(0px, 0px) scale(1, 1) ", true);
         return;
       }
-      const sc = d.card ? ` scale(${from.w / box.w}, ${from.h / box.h})` : "";
-      el.style.transition = "none";
-      el.style.transformOrigin = "0 0";
-      el.style.transform = `translate(${from.x - box.x}px, ${from.y - box.y}px)${sc}`;
-      el.getBoundingClientRect();
-      el.style.transition = "transform .5s cubic-bezier(.2,.9,.25,1.15)";
-      el.style.transform = "";
-      setTimeout(() => { el.style.transition = ""; el.style.transformOrigin = ""; }, 600);
+      const sc = d.card ? ` scale(${from.w / box.w}, ${from.h / box.h})` : "", dx = from.x - box.x - sx, dy = from.y - box.y - sy;
+      if (d.pid && !dx && !dy) return; // moved only because its row moved
+      const go = () => {
+        el.style.transition = "none";
+        el.style.transformOrigin = "0 0";
+        el.style.transform = `translate(${dx}px, ${dy}px)${sc}`;
+        el.getBoundingClientRect();
+        el.style.transition = "transform .65s cubic-bezier(.2,.9,.25,1.15)";
+        el.style.transform = "";
+        setTimeout(() => { el.style.transition = ""; el.style.transformOrigin = ""; }, 750);
+      };
+      if (el.matches(".vrow")) { shifts.set(el, { x: dx, y: dy }); late.push(go); } else go();
       rest();
       if (fromSeat && d.flip && el.matches(".rcard")) { const c = el.querySelector<HTMLElement>(".card"); if (c) turn(c, "", "", true); } // reveal: others' cards turn up on the way to their row
     });
+    late.forEach((f) => f());
     // Deal next round: the row cards of the others are gone with the rows, so a copy of each flies back to its seat, turns face-down and vanishes (a seat holds no card until a pick).
     if (toVoting && !rm) {
       const done = new Set<Element>();
@@ -138,7 +156,7 @@ export default function Room() {
         document.body.appendChild(g);
         const dx = t.x + t.width / 2 - (o.c.x + o.c.w / 2), dy = t.y + t.height / 2 - (o.c.y + o.c.h / 2);
         const a = turn(g, "translate(0px, 0px) scale(1, 1) ", `translate(${dx}px, ${dy}px) scale(${t.width / o.c.w}, ${t.height / o.c.h}) `, false, "forwards");
-        g.animate([{ opacity: 1, offset: 0 }, { opacity: 1, offset: 0.85 }, { opacity: 0, offset: 1 }], { duration: 500, fill: "forwards" });
+        g.animate([{ opacity: 1, offset: 0 }, { opacity: 1, offset: 0.85 }, { opacity: 0, offset: 1 }], { duration: 650, fill: "forwards" });
         a.onfinish = () => g.remove();
       }
     }
@@ -211,7 +229,7 @@ export default function Room() {
         const st = m as unknown as State;
         if (!prevSt.current) { setIntro(true); setTimeout(() => setIntro(false), 1200); }
         st.players.forEach((p) => { if (p.voted && !p.coffee && prevSt.current?.players.find((x) => x.id === p.id)?.coffee) turned.current[p.id] = p.voteSeq; });
-        if (!prevSt.current || (st.phase === "voting" && prevSt.current.phase !== "revealed")) handKey.current = st.round; // Deal next round (revealed -> voting) keeps the hand
+        if (!prevSt.current || (st.phase === "voting" && prevSt.current.phase === "waiting")) handKey.current = st.round; // only the first deal (waiting -> voting) or entering the room builds a hand: later voting states and Deal next round keep it, so no deal-in replays
         prevSt.current = st;
         setState(st);
         if (st.revealed || st.round !== round.current) setCues({});
@@ -331,6 +349,12 @@ export default function Room() {
     return () => document.removeEventListener("pointerdown", out);
   }, [hist]);
 
+  useEffect(() => {
+    if (!vw.step) return;
+    const t = setTimeout(() => setVw((v) => (v.k === vw.k && v.step === vw.step ? advance(v) : v)), STEP_MS[vw.step - 1]);
+    return () => clearTimeout(t);
+  }, [vw.k, vw.step]);
+
   useEffect(() => { if (firstTable.current !== null && firstTable.current !== !state?.revealed) firstTable.current = 0; });
 
   if (name === null) return null;
@@ -357,6 +381,19 @@ export default function Room() {
   const TI = firstTable.current === !state?.revealed ? " in" : "";
   const picked = state?.revealed ? me?.vote ?? null : mine; // after reveal the server's value is the truth
   const grouped = state?.revealed ? groupRows(state.players.map((p) => ({ id: p.id, vote: p.vote }))) : null;
+  const tk = grouped ? grouped.rows.map((r) => r.card + ":" + r.ids.join()).join("|") : "";
+  if (!grouped && vw.k) setVw(NOVIEW);
+  else if (grouped && vw.k !== tk) { // derived during render, so the target rows never flash before the staging starts
+    const tgt: DRow[] = grouped.rows.map(({ card, ids }) => ({ card, ids })), have = new Set(vw.rows.map((r) => r.card)), want = new Set(tgt.map((r) => r.card));
+    const added = tgt.filter((r) => !have.has(r.card)), gone = vw.rows.filter((r) => !want.has(r.card)).map((r) => ({ card: r.card, ids: [] }));
+    if (!vw.rows.length || (!added.length && !gone.length) || matchMedia("(prefers-reduced-motion: reduce)").matches) setVw({ k: tk, step: 0, rows: tgt, tgt, gone: [] });
+    else if (!added.length) setVw({ k: tk, step: 2, rows: byDeck([...tgt, ...gone]), tgt, gone });
+    else { // own card flies from/to the hand at once (single copy), so it leaves its old row now; others stay put until their new row exists
+      const mine = tgt.find((r) => r.ids.includes(state!.you))?.card, alive = new Set(tgt.flatMap((r) => r.ids));
+      setVw({ k: tk, step: 1, tgt, gone, rows: byDeck([...vw.rows.map((r) => ({ card: r.card, ids: r.ids.filter((id) => alive.has(id) && (id !== state!.you || r.card === mine)) })), ...added.map((r) => ({ card: r.card, ids: [], st: "in" as const }))]) });
+    }
+  }
+  const shown: DRow[] = grouped ? (vw.k === tk ? vw.rows : grouped.rows) : [];
   if (grouped) nb.current = false; else if (wasRows.current) nb.current = true; // rows -> table keeps no slide-in while this table lives
   wasRows.current = !!grouped;
   const onBreak = state?.revealed ? state.players.filter((p) => p.vote === "coffee") : [];
@@ -429,28 +466,27 @@ export default function Room() {
 
       {grouped && state ? (
         <ul className={`rows${I}`} aria-label="Revealed cards by value" style={{ listStyle: "none", margin: 0, ...D(3) }}>
-          {grouped.rows.map((r) => (
-            <li key={r.card} data-row={r.card} className={`vrow${r.majority ? " major" : ""}${r.tied ? " tied" : ""}${r.outlier ? " outlier" : ""}${drag ? " target" : ""}`}
-              aria-label={`${r.card}: ${r.ids.length} ${r.ids.length === 1 ? "player" : "players"}${r.tied ? ", tied" : r.majority ? ", majority" : ""}${r.outlier ? ", outlier" : ""}`}>
+          {shown.map((d) => { const r = grouped.rows.find((x) => x.card === d.card); return (
+            <li key={d.card} data-row={d.card} data-pid={"row" + d.card} data-flip="1" className={`vrow${r?.majority ? " major" : ""}${r?.tied ? " tied" : ""}${r?.outlier ? " outlier" : ""}${drag ? " target" : ""}${d.st ? " r" + d.st : ""}${d.ids.length ? "" : " empty"}`}
+              {...(d.ids.length ? { "aria-label": `${d.card}: ${d.ids.length} ${d.ids.length === 1 ? "player" : "players"}${r?.tied ? ", tied" : r?.majority ? ", majority" : ""}${r?.outlier ? ", outlier" : ""}` } : { "aria-hidden": true })}>
               <div className="rhead" aria-hidden>
-                <b>{label(r.card)}</b><span>×{r.ids.length}</span>
-                {r.majority && !grouped.consensus && (r.tied ? <em className="tag tie">⚖ Tied</em> : <em className="tag">★ Majority</em>)}
-                {r.outlier && <em className="tag out">⚠ Outlier</em>}
+                <b>{label(d.card)}</b><span>×{d.ids.length}</span>
+                {r?.majority && !grouped.consensus && (r.tied ? <em className="tag tie">⚖ Tied</em> : <em className="tag">★ Majority</em>)}
+                {r?.outlier && <em className="tag out">⚠ Outlier</em>}
               </div>
               <div className="rcards">
-                {r.ids.map((id) => {
+                {d.ids.map((id) => {
                   const p = state.players.find((x) => x.id === id)!;
                   return (
-                    <div key={id} data-rc={id} tabIndex={0} {...(id === state.you && own ? {} : { "data-pid": id, "data-flip": "1" })} className={`rcard${p.net !== "ok" && id !== state.you ? " dim" : ""}${id === state.you ? " own" : ""}${r.card === "110" ? " fire" : ""}`}>
-                      <div className={wig(id)}>{r.card === "110" && <div className="embers" aria-hidden><i /><i /><i /><i /><i /></div>}<div className="card" {...(id === state.you && own ? { "data-card": r.card } : {})} aria-hidden>{label(r.card)}</div></div>
+                    <div key={id} data-rc={id} tabIndex={0} {...(id === state.you && own ? {} : { "data-pid": id, "data-flip": "1" })} className={`rcard${p.net !== "ok" && id !== state.you ? " dim" : ""}${id === state.you ? " own" : ""}${d.card === "110" ? " fire" : ""}`}>
+                      <div className={wig(id)}>{d.card === "110" && <div className="embers" aria-hidden><i /><i /><i /><i /><i /></div>}<div className="card" {...(id === state.you && own ? { "data-card": d.card } : {})} aria-hidden>{label(d.card)}</div></div>
                       {bubble(id)}
                       <div className="name">{p.name}{id === state.you ? " (you)" : ""}{id === state.dealer ? " ★" : ""}{p.net !== "ok" && id !== state.you && <span className="sr-only"> ({NET_SR[p.net]})</span>}</div>
                     </div>
                   );
                 })}
               </div>
-            </li>
-          ))}
+            </li>); })}
           {state.players.some((p) => !p.vote) && <li className="vrow none"><div className="rhead"><b>No card</b></div><div className="name">{state.players.filter((p) => !p.vote).map((p) => <span key={p.id} data-rc={p.id} className="nm">{p.name}{bubble(p.id)}</span>)}</div></li>}
         </ul>
       ) : (

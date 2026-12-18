@@ -57,6 +57,11 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .tag.tie { background:#7fd6ff; }
 .vrow.tied { border:3px double #7fd6ff; background:#7fd6ff1f; box-shadow:0 0 18px 2px #7fd6ffaa, 4px 4px 0 #000; }
 .rcards { display:flex; flex-wrap:wrap; gap:12px; }
+/* Re-vote staging: a new row fades in empty, an emptied row fades out; both keep a card row of height so nothing jumps. */
+.vrow.empty .rcards { min-height:102px; }
+.vrow.rin { animation: rowfade .25s ease-out backwards; }
+.vrow.rout { animation: rowfade .25s ease-in reverse forwards; pointer-events:none; }
+@keyframes rowfade { from { opacity:0; } }
 .rcard { width:78px; text-align:center; transition:transform .22s cubic-bezier(.34,1.56,.64,1), filter .3s; }
 /* Same hover as a seat: grow, tilt, raise, full name tag. */
 .rcard:hover, .rcard:focus-within, .vrow.none .nm:hover { transform:scale(1.1) rotate(1.5deg); z-index:30; }
@@ -108,6 +113,7 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 @keyframes flip { 0% { transform:rotateY(180deg) scale(.9); } 60% { transform:rotateY(-12deg) scale(1.1); } 100% { transform:none; } }
 @keyframes wobble { to { transform:rotate(8deg) translateY(-4px); } }
 @keyframes idle { to { transform:rotate(2.5deg) translateY(-7px); } }
+@keyframes popin { from { opacity:0; transform:scale(.96); } }
 @keyframes pop { 0% { transform:scale(.3); opacity:0; } 100% { transform:none; opacity:1; } }
 /* Reactions: fixed emoji bubble beside the seat for ~3s (keyed by seq so repeats replay); a selected card wiggles via alternating keyframe names. */
 .seat, .rcard { position:relative; }
@@ -148,7 +154,7 @@ a.btn { display:inline-block; text-decoration:none; }
   background: radial-gradient(ellipse at 50% 110%, #ffd23f 0, #ff7b00 30%, #ff2d00aa 55%, transparent 80%), linear-gradient(to top, #ff2d00aa, transparent 70%);
   animation: blaze 2.5s cubic-bezier(.2,.9,.25,1.15) both; }
 
-@keyframes bubble { 0% { transform:translateX(100vw); animation-timing-function:cubic-bezier(.2,.9,.25,1.15); } 15% { transform:none; } 85% { opacity:1; } 100% { opacity:0; } }
+@keyframes bubble { 0% { opacity:0; transform:scale(.3) translateY(10px); } 10% { opacity:1; transform:scale(1.1); } 15% { transform:none; } 85% { opacity:1; } 100% { opacity:0; } }
 @keyframes wigA { 0%,100% { transform:none; } 20% { transform:rotate(-9deg); } 40% { transform:rotate(8deg); } 60% { transform:rotate(-6deg); } 80% { transform:rotate(4deg); } }
 @keyframes wigB { 0%,100% { transform:none; } 20% { transform:rotate(-9deg); } 40% { transform:rotate(8deg); } 60% { transform:rotate(-6deg); } 80% { transform:rotate(4deg); } }
 @keyframes flame { from { transform:scaleY(.85) skewX(-5deg); } to { transform:scaleY(1.15) skewX(5deg); } }
@@ -218,7 +224,7 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .copied { padding:1px 8px; font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:#fff; background:#1f7a3a; border:2px solid #7be39a; }
 .pop .dtag { color:var(--gold); font-size:.8em; text-transform:uppercase; }
 .eye { position:relative; display:inline-block; }
-.pop { animation: slidein .5s cubic-bezier(.2,.9,.25,1.15) backwards; position:absolute; top:100%; left:0; min-width:180px; max-width:260px; margin-top:6px; padding:8px 12px; background:var(--felt); border:2px solid #fff6; box-shadow:0 6px 18px #000a; }
+.pop { animation: popin .15s ease-out backwards; transform-origin:0 0; position:absolute; top:100%; left:0; min-width:180px; max-width:260px; margin-top:6px; padding:8px 12px; background:var(--felt); border:2px solid #fff6; box-shadow:0 6px 18px #000a; }
 .pop::before { content:""; position:absolute; left:0; right:0; top:-8px; height:8px; } /* hover bridge across the gap */
 .pop ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
 .pop li { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .pop .anon { font-style:italic; opacity:.85; }
