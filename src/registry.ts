@@ -1,5 +1,5 @@
 // Pure registry logic (no I/O) so caps, TTL and eviction are unit-testable with fake time.
-import { IDLE_MS, MAX_KEY_LEN, MAX_REGISTRY_ROOMS, MAX_ROOMS, MAX_TRIES, MAX_TRY_KEYS, GRACE_MS, RESERVE_MS, TRY_WINDOW_MS, TTL_MS } from "./limits.ts";
+import { IDLE_MS, MAX_KEY_LEN, MAX_REGISTRY_ROOMS, MAX_ROOMS, MAX_TRIES, MAX_TRY_KEYS, AWAY_GRACE_MS, RESERVE_MS, TRY_WINDOW_MS, TTL_MS } from "./limits.ts";
 
 export type RoomInfo = { players: number; spectators: number; phase: string; round: number; created: number; at: number; empty?: number };
 export type Rooms = Record<string, RoomInfo>;
@@ -56,9 +56,9 @@ export function pruneTries(tries: Record<string, number[]>, now: number) {
   }
 }
 
-/** Marks a room as left with nobody connected; it is deleted GRACE_MS later unless someone rejoins (any reserve/set drops the mark). */
+/** Marks a room as left with nobody connected; it is deleted AWAY_GRACE_MS later unless someone rejoins (any reserve/set drops the mark). */
 export function markEmpty(rooms: Rooms, code: string, now: number) {
   if (rooms[code]) rooms[code] = { ...rooms[code], players: 0, spectators: 0, empty: now };
 }
-/** The sweep asks a room to check itself when it was marked empty GRACE_MS ago, or has been silent that long (catches sockets that died without a close event). */
-export const probeDue = (r: RoomInfo, now: number) => now - (r.empty ?? r.at) >= GRACE_MS;
+/** The sweep asks a room to check itself when it was marked empty AWAY_GRACE_MS ago, or has been silent that long (catches sockets that died without a close event). */
+export const probeDue = (r: RoomInfo, now: number) => now - (r.empty ?? r.at) >= AWAY_GRACE_MS;

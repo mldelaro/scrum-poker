@@ -5,6 +5,7 @@ export default defineConfig({
   "worker": {
     "compatibility_date": "2026-02-24"
   },
+  "routing": { "headers": { "/sw.js": ["Cache-Control: no-cache"] } },
   "head": {
     "htmlAttrs": { "lang": "en" },
     "meta": [{ "name": "theme-color", "content": "#8C1D40" }],

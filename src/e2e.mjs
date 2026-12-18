@@ -4,11 +4,11 @@ const base = process.argv[2] ?? "ws://localhost:5173";
 const code = process.argv[3] ?? Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.random() * 24 | 0]).join("");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function client(name) {
+function client(name, cid) {
   const ws = new WebSocket(`${base}/room/${code}`);
   const c = { name, log: [], ws, last: () => c.log.findLast((m) => m.type === "state"), send: (m) => ws.send(JSON.stringify(m)) };
   ws.onmessage = (e) => c.log.push(JSON.parse(e.data));
-  c.ready = new Promise((r) => (ws.onopen = () => { c.send({ type: "join", name }); r(); }));
+  c.ready = new Promise((r) => (ws.onopen = () => { c.send({ type: "join", name, ...(cid && { cid }) }); r(); }));
   return c;
 }
 
@@ -155,6 +155,35 @@ assert.ok(!b.log.some((m) => m.type === "closed") && b.ws.readyState === 1, "roo
 pb2.close();
 an.ws.close();
 
+// drop-in/drop-out: a closed socket (no Leave) leaves an "away" seat with its vote; the same client id inside the grace takes it back; past the grace it is dropped.
+const fcid = crypto.randomUUID();
+const f = client("Fay", fcid); await f.ready; await sleep(400);
+f.send({ type: "vote", card: "8" }); await sleep(300);
+const fid = f.last().you, seat = () => a.last().players.find((p) => p.id === fid);
+assert.ok(seat() && seat().net === "ok", "new player is ok");
+f.send({ type: "ping", slow: true }); await sleep(300);
+assert.ok(f.log.some((m) => m.type === "pong"), "ping gets a pong");
+assert.equal(seat().net, "slow", "self-reported slow network shows as slow");
+f.send({ type: "hover", card: "8" }); await sleep(300);
+assert.equal(seat().net, "ok", "any message from a slow player clears slow at once");
+f.send({ type: "ping", slow: true }); await sleep(300);
+assert.equal(seat().net, "slow", "slow again");
+f.send({ type: "ping" }); await sleep(300);
+assert.equal(seat().net, "ok", "back to ok");
+f.ws.close(); await sleep(700);
+assert.ok(seat() && seat().net === "away" && seat().voted, "socket closed: seat and vote kept, marked away");
+assert.equal(a.last().players.length, 3, "away player still counts");
+pb.send(JSON.stringify({ type: "list" })); await sleep(500);
+assert.equal(pbl.findLast((m) => m.type === "rooms").rooms.find((r) => r.code === code).players, 3, "pit boss counts the away player");
+const f2 = client("Fay", fcid); await f2.ready; await sleep(500);
+assert.equal(f2.last().you, fid, "rejoin with the same client id: same seat");
+assert.ok(seat().net === "ok" && seat().voted && a.last().players.length === 3, "seat and vote restored, no extra seat");
+f2.ws.close(); await sleep(700);
+assert.equal(seat()?.net, "away", "away again");
+for (let i = 0; i < 4; i++) { await sleep(5_100); a.send({ type: "ping" }); b.send({ type: "ping" }); } // a and b keep sending: 30s of silence would drop them too
+a.send({ type: "ping" }); await sleep(600); // a heartbeat from anyone expires grace-ended seats
+assert.ok(!seat() && a.last().players.length === 2, "after the grace the player is dropped");
+
 a.send({ type: "leave" }); await sleep(500);
 assert.equal(b.last().dealer, b.last().you, "dealer handoff to B");
 assert.ok(b.log.some((m) => m.type === "note" && m.kind === "leave" && m.name === "Ann"), "leave note");
@@ -182,8 +211,8 @@ assert.ok(!pbl.findLast((m) => m.type === "rooms").rooms.some((r) => r.code === 
 const late = client("Late"); late.ws.onopen = () => late.send({ type: "watch" }); await sleep(600);
 assert.ok(late.log.some((m) => m.type === "error" && m.code === "noroom"), "deleted room is empty: nothing to watch");
 
-// Empty room: Leave by everyone deletes at once; sockets closed without Leave delete after the 30s grace (registry sweep).
-const GRACE = 30_000; // keep in step with GRACE_MS in src/limits.ts
+// Empty room: Leave by everyone deletes at once; sockets closed without Leave keep their seats for the 20s grace, then the registry sweep deletes (registry sweep).
+const GRACE = 20_000; // keep in step with AWAY_GRACE_MS in src/limits.ts
 async function lifecycle(how) {
   const rc = Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.random() * 24 | 0]).join("");
   const mk = (name) => { const ws = new WebSocket(`${base}/room/${rc}`), log = []; ws.onmessage = (e) => log.push(JSON.parse(e.data)); ws.onopen = () => ws.send(JSON.stringify({ type: "join", name })); return { ws, log }; };
@@ -210,6 +239,28 @@ async function lifecycle(how) {
   const w = new WebSocket(`${base}/room/${rc}`), wl = []; w.onmessage = (e) => wl.push(JSON.parse(e.data)); await new Promise((r) => (w.onopen = r));
   w.send(JSON.stringify({ type: "watch" })); await sleep(700);
   assert.ok(wl.some((m) => m.type === "error" && m.code === "noroom"), `${how}: re-watching gives noroom`);
+}
+// spectator never keeps a room alive: last player leaves -> spectator gets {closed, empty} and its socket closes
+{
+  const rc = Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.random() * 24 | 0]).join("");
+  const mk = (first) => { const ws = new WebSocket(`${base}/room/${rc}`), log = []; ws.onmessage = (e) => log.push(JSON.parse(e.data)); ws.onopen = () => ws.send(JSON.stringify(first)); return { ws, log }; };
+  const pa = mk({ type: "join", name: "Pa" }), pb2 = mk({ type: "join", name: "Pb" }); await sleep(1000);
+  const sp = mk({ type: "watch" }); await sleep(800);
+  // agreement at the reveal: both on 5 -> revealAgree true; deal again, split -> false
+  const dealer = pa.log.findLast((m) => m.type === "state").dealer === pa.log.findLast((m) => m.type === "state").you ? pa : pb2;
+  dealer.ws.send(JSON.stringify({ type: "deal" })); await sleep(300);
+  for (const q of [pa, pb2]) q.ws.send(JSON.stringify({ type: "vote", card: "5" })); await sleep(300);
+  dealer.ws.send(JSON.stringify({ type: "reveal" })); await sleep(400);
+  assert.equal(sp.log.findLast((m) => m.type === "state").revealAgree, true, "revealAgree true when all were on one row");
+  dealer.ws.send(JSON.stringify({ type: "deal" })); await sleep(300);
+  pa.ws.send(JSON.stringify({ type: "vote", card: "5" })); pb2.ws.send(JSON.stringify({ type: "vote", card: "8" })); await sleep(300);
+  dealer.ws.send(JSON.stringify({ type: "reveal" })); await sleep(400);
+  assert.equal(sp.log.findLast((m) => m.type === "state").revealAgree, false, "revealAgree false when split");
+  pa.ws.send(JSON.stringify({ type: "leave" })); await sleep(500);
+  assert.equal(sp.ws.readyState, 1, "a player remains: spectator stays");
+  pb2.ws.send(JSON.stringify({ type: "leave" })); await sleep(1000);
+  assert.ok(sp.log.some((m) => m.type === "closed" && m.reason === "empty"), "spectator told the room is empty");
+  assert.equal(sp.ws.readyState, 3, "spectator socket closed");
 }
 await lifecycle("leave");
 await lifecycle("close");

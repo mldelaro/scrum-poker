@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { connect } from "void/ws";
-import "../src/style.css";
+import { Link } from "@void/react";
+import { mark } from "../src/nav";
 
 type Room = { code: string; players: number; spectators: number; phase: string; round: number };
 
@@ -41,7 +42,7 @@ export default function PitBoss() {
 
   return (
     <main>
-      <h1>Pit <span>Boss</span></h1>
+      <h2 className="pitboss-title">Pit <span>Boss</span></h2>
       {!authed ? (
         <form className="panel row" onSubmit={(e) => { e.preventDefault(); sock.current?.send({ type: "auth", password: pw }); setPw(""); }}>
           <label>Password <input type="password" value={pw} maxLength={100} autoFocus autoComplete="off" onChange={(e) => setPw(e.target.value)} /></label>
@@ -54,7 +55,7 @@ export default function PitBoss() {
             {rooms.map((r) => (
               <tr key={r.code}><td className="code">{r.code}</td><td>{r.players}</td><td>{r.spectators}</td><td>{r.phase}</td><td>{r.round}</td>
                 <td>
-                  <a className="btn" href={`/r/${r.code}?role=spectator&anon=1`}>Watch</a>{" "}
+                  <Link className="btn" href={`/r/${r.code}?role=spectator&anon=1`} onNavigate={() => mark(`/r/${r.code}`)}>Watch</Link>{" "}
                   {ask === r.code ? (
                     <span role="group" aria-label={`Confirm deleting room ${r.code}`}>
                       Close live room {r.code} for {r.players + r.spectators} people?{" "}

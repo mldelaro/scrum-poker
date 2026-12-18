@@ -1,6 +1,6 @@
 import { defineDurableState } from "void/durable";
 import { env } from "void/env";
-import { GRACE_MS, SWEEP_MS } from "../src/limits";
+import { AWAY_GRACE_MS, SWEEP_MS } from "../src/limits";
 import { attempt, expiry, markEmpty, probeDue, pruneTries, reserve, type RoomInfo, type Rooms } from "../src/registry";
 
 export type { RoomInfo };
@@ -15,7 +15,7 @@ const wake = async (c: Ctx, t: number) => { const a = await c.storage.getAlarm()
 // Keeps one alarm pending while any record exists; nothing stored means no alarm.
 async function arm(c: Ctx) {
   if (!Object.keys(c.state.rooms).length && !Object.keys(c.state.tries).length) return c.deleteAlarm();
-  const soon = Math.min(Infinity, ...Object.values(c.state.rooms).flatMap((r) => (r.empty ? [r.empty + GRACE_MS + 1000] : [])));
+  const soon = Math.min(Infinity, ...Object.values(c.state.rooms).flatMap((r) => (r.empty ? [r.empty + AWAY_GRACE_MS + 1000] : [])));
   await wake(c, Math.min(Date.now() + SWEEP_MS, soon));
 }
 

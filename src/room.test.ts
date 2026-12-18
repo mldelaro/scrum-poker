@@ -1,8 +1,8 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { GRACE_MS, MAX_ROUNDS } from "./limits.ts";
+import { AWAY_GRACE_MS, MAX_PLAYERS, SILENT_KICK_MS, SLOW_MS, MAX_ROUNDS } from "./limits.ts";
 import { markEmpty, probeDue, reserve, type Rooms } from "./registry.ts";
-import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, roomEnds, stats, unwatch, view, vote, watch } from "./room.ts";
+import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, roomEnds, stats, unwatch, view, vote, watch , connected, expireAway, expireSilent, markAway, net, rejoin, seen } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -256,5 +256,69 @@ leave(er, "b"); assert.equal(roomEnds(er, false), "delete", "spectators only: de
 unwatch(er, "s"); assert.equal(roomEnds(er, true), "delete", "explicit Leave: delete now");
 assert.equal(roomEnds(er, false), "grace", "socket closed, nobody left: grace");
 const rg: Rooms = {}; reserve(rg, "ABCDE", 1000, undefined, { players: 2 }); markEmpty(rg, "ABCDE", 2000);
-assert.ok(rg.ABCDE.empty === 2000 && !probeDue(rg.ABCDE, 2000 + GRACE_MS - 1) && probeDue(rg.ABCDE, 2000 + GRACE_MS), "probe after the grace");
+assert.ok(rg.ABCDE.empty === 2000 && !probeDue(rg.ABCDE, 2000 + AWAY_GRACE_MS - 1) && probeDue(rg.ABCDE, 2000 + AWAY_GRACE_MS), "probe after the grace");
 reserve(rg, "ABCDE", 3000); assert.equal(rg.ABCDE.empty, undefined, "a rejoin clears the mark");
+
+// last player gone after the grace, spectators remain: the room ends (spectators never keep it alive)
+const eg = newRoom(); join(eg, "a", "A"); watch(eg, "s", "S"); markAway(eg, "a", 1000);
+assert.equal(roomEnds(eg, true), "keep", "away seat within the grace: not empty yet");
+expireAway(eg, 1000 + AWAY_GRACE_MS); assert.equal(roomEnds(eg, true), "delete", "grace expired, spectator left: delete");
+
+// revealAgree: everyone on one row at the moment of the reveal (no card and coffee excluded, "?" counts as a value)
+const agree = (votes: (string | null)[], after?: () => void) => {
+  const g = newRoom(); votes.forEach((_, i) => join(g, "p" + i, "P" + i)); deal(g, "p0");
+  votes.forEach((v, i) => v && vote(g, "p" + i, v as never));
+  assert.ok(reveal(g, "p0")); after?.(); return view(g, "p0").revealAgree;
+};
+assert.equal(agree(["5", "5", "5"]), true, "all same");
+assert.equal(agree(["5", "5", "8"]), false, "one different");
+assert.equal(agree(["5", "coffee", "5"]), true, "coffee excluded");
+assert.equal(agree(["5", null, "5"]), true, "no card excluded");
+assert.equal(agree(["5", null, "coffee"]), false, "only one voter");
+assert.equal(agree(["?", "?"]), true, "? is a value like the rows");
+const rv = newRoom(); join(rv, "a", "A"); join(rv, "b", "B"); deal(rv, "a"); vote(rv, "a", "5"); vote(rv, "b", "8"); reveal(rv, "a");
+vote(rv, "b", "5"); assert.equal(view(rv, "a").revealAgree, false, "re-vote after the reveal does not change it");
+deal(rv, "a"); assert.equal(view(rv, "a").revealAgree, false, "reset on deal and not exposed outside revealed");
+vote(rv, "a", "5"); vote(rv, "b", "5"); reveal(rv, "a"); assert.equal(rv.revealAgree, true);
+assert.equal(clear(rv, "a"), false, "clear only while voting"); deal(rv, "a"); vote(rv, "a", "5"); vote(rv, "b", "5"); clear(rv, "a"); assert.equal(rv.revealAgree, undefined, "reset on clear");
+
+// drop-in/drop-out: away keeps seat and vote; rejoin by cid restores it; the grace ends the seat; slow vs ok by lastSeen
+const T = 1_000_000;
+const dr = newRoom(T); join(dr, "a", "A", "cid-a-0000000000000", T); join(dr, "b", "B", "cid-b-0000000000000", T); join(dr, "c", "C", undefined, T);
+assert.equal(net(dr.players[0], T + SLOW_MS + 1), "slow", "a player who joined and never sends anything still turns slow");
+dr.phase = "voting"; vote(dr, "a", "5"); vote(dr, "b", "8");
+for (const id of ["a", "b", "c"]) seen(dr, id, T);
+assert.deepEqual(view(dr, "c", T + 1000).players.map((p) => p.net), ["ok", "ok", "ok"]);
+assert.equal(SLOW_MS, 10_000, "others grey after 10s of silence");
+assert.equal(net(dr.players[0], T + 9_900), "ok", "9.9s of silence is still ok");
+assert.equal(net(dr.players[0], T + SLOW_MS), "slow", "10s of silence: slow");
+seen(dr, "a", T + SLOW_MS); assert.equal(net(dr.players[0], T + SLOW_MS + 1), "ok", "any message clears slow");
+seen(dr, "a", T + 20_000, true); assert.equal(net(dr.players[0], T + 20_001), "slow", "own slow report");
+seen(dr, "a", T + 21_000); assert.equal(net(dr.players[0], T + 21_001), "ok", "any later message (no slow flag) clears the self-report");
+// away: dealer a loses the socket; seat, vote and dealer role stay; counts include it
+markAway(dr, "a", T + 30_000);
+assert.equal(dr.dealer, "a", "dealer stays during the grace");
+const av = view(dr, "b", T + 30_001);
+assert.ok(av.players[0].net === "away" && av.players[0].voted && av.players.length === 3, "away seat keeps its vote and counts in Y");
+assert.equal(av.players.filter((p) => p.voted).length, 2, "X/Y: votes from away players still count");
+assert.ok(!JSON.stringify(av).includes("cid-a"), "the seat key never leaves the server");
+assert.deepEqual(expireAway(dr, T + 30_000 + AWAY_GRACE_MS - 1), [], "inside the grace nobody is dropped");
+assert.ok(rejoin(dr, "cid-a-0000000000000", T + 40_000)?.id === "a" && dr.players[0].away === undefined && dr.dealer === "a" && dr.players[0].vote === "5", "rejoin inside the grace restores seat, vote and role");
+assert.equal(rejoin(dr, "nope-nope-nope-nope", T), undefined);
+// past the grace: dropped, dealer goes to a connected player
+markAway(dr, "a", T + 50_000); markAway(dr, "b", T + 50_000);
+const gone = expireAway(dr, T + 50_000 + AWAY_GRACE_MS);
+assert.deepEqual(gone.map((p) => p.id), ["a", "b"]);
+assert.ok(dr.dealer === "c" && dr.players.length === 1 && connected(dr), "dealer handoff to the connected player");
+markAway(dr, "c", T + 200_000); assert.ok(!connected(dr), "only away seats left");
+// silent kick: an open socket with nothing sent for 30s becomes away, then the 20s grace removes it
+assert.equal(AWAY_GRACE_MS, 20_000); assert.equal(SILENT_KICK_MS, 30_000);
+const sk = newRoom(T); join(sk, "a", "A", undefined, T); join(sk, "b", "B", undefined, T); seen(sk, "a", T + 20_000);
+assert.deepEqual(expireSilent(sk, T + SILENT_KICK_MS - 1), [], "29.9s: nobody");
+assert.deepEqual(expireSilent(sk, T + SILENT_KICK_MS).map((p) => p.id), ["b"], "30s of nothing: b goes away, a (pinged at 20s) stays");
+assert.deepEqual(expireSilent(sk, T + SILENT_KICK_MS + 1), [], "not marked twice");
+assert.deepEqual(expireAway(sk, T + SILENT_KICK_MS + AWAY_GRACE_MS - 1), [], "grace still running");
+assert.deepEqual(expireAway(sk, T + SILENT_KICK_MS + AWAY_GRACE_MS).map((p) => p.id), ["b"], "removed 20s after");
+// away seats count against the cap
+const cap = newRoom(); for (let i = 0; i < MAX_PLAYERS; i++) { join(cap, "p" + i, "P" + i); markAway(cap, "p" + i); }
+assert.ok(!join(cap, "late", "Late"), "a full room of away players refuses a new player");
