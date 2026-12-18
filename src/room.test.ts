@@ -259,6 +259,29 @@ const rg: Rooms = {}; reserve(rg, "ABCDE", 1000, undefined, { players: 2 }); mar
 assert.ok(rg.ABCDE.empty === 2000 && !probeDue(rg.ABCDE, 2000 + AWAY_GRACE_MS - 1) && probeDue(rg.ABCDE, 2000 + AWAY_GRACE_MS), "probe after the grace");
 reserve(rg, "ABCDE", 3000); assert.equal(rg.ABCDE.empty, undefined, "a rejoin clears the mark");
 
+// last player gone after the grace, spectators remain: the room ends (spectators never keep it alive)
+const eg = newRoom(); join(eg, "a", "A"); watch(eg, "s", "S"); markAway(eg, "a", 1000);
+assert.equal(roomEnds(eg, true), "keep", "away seat within the grace: not empty yet");
+expireAway(eg, 1000 + AWAY_GRACE_MS); assert.equal(roomEnds(eg, true), "delete", "grace expired, spectator left: delete");
+
+// revealAgree: everyone on one row at the moment of the reveal (no card and coffee excluded, "?" counts as a value)
+const agree = (votes: (string | null)[], after?: () => void) => {
+  const g = newRoom(); votes.forEach((_, i) => join(g, "p" + i, "P" + i)); deal(g, "p0");
+  votes.forEach((v, i) => v && vote(g, "p" + i, v as never));
+  assert.ok(reveal(g, "p0")); after?.(); return view(g, "p0").revealAgree;
+};
+assert.equal(agree(["5", "5", "5"]), true, "all same");
+assert.equal(agree(["5", "5", "8"]), false, "one different");
+assert.equal(agree(["5", "coffee", "5"]), true, "coffee excluded");
+assert.equal(agree(["5", null, "5"]), true, "no card excluded");
+assert.equal(agree(["5", null, "coffee"]), false, "only one voter");
+assert.equal(agree(["?", "?"]), true, "? is a value like the rows");
+const rv = newRoom(); join(rv, "a", "A"); join(rv, "b", "B"); deal(rv, "a"); vote(rv, "a", "5"); vote(rv, "b", "8"); reveal(rv, "a");
+vote(rv, "b", "5"); assert.equal(view(rv, "a").revealAgree, false, "re-vote after the reveal does not change it");
+deal(rv, "a"); assert.equal(view(rv, "a").revealAgree, false, "reset on deal and not exposed outside revealed");
+vote(rv, "a", "5"); vote(rv, "b", "5"); reveal(rv, "a"); assert.equal(rv.revealAgree, true);
+assert.equal(clear(rv, "a"), false, "clear only while voting"); deal(rv, "a"); vote(rv, "a", "5"); vote(rv, "b", "5"); clear(rv, "a"); assert.equal(rv.revealAgree, undefined, "reset on clear");
+
 // drop-in/drop-out: away keeps seat and vote; rejoin by cid restores it; the grace ends the seat; slow vs ok by lastSeen
 const T = 1_000_000;
 const dr = newRoom(T); join(dr, "a", "A", "cid-a-0000000000000", T); join(dr, "b", "B", "cid-b-0000000000000", T); join(dr, "c", "C", undefined, T);

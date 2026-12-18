@@ -240,6 +240,28 @@ async function lifecycle(how) {
   w.send(JSON.stringify({ type: "watch" })); await sleep(700);
   assert.ok(wl.some((m) => m.type === "error" && m.code === "noroom"), `${how}: re-watching gives noroom`);
 }
+// spectator never keeps a room alive: last player leaves -> spectator gets {closed, empty} and its socket closes
+{
+  const rc = Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.random() * 24 | 0]).join("");
+  const mk = (first) => { const ws = new WebSocket(`${base}/room/${rc}`), log = []; ws.onmessage = (e) => log.push(JSON.parse(e.data)); ws.onopen = () => ws.send(JSON.stringify(first)); return { ws, log }; };
+  const pa = mk({ type: "join", name: "Pa" }), pb2 = mk({ type: "join", name: "Pb" }); await sleep(1000);
+  const sp = mk({ type: "watch" }); await sleep(800);
+  // agreement at the reveal: both on 5 -> revealAgree true; deal again, split -> false
+  const dealer = pa.log.findLast((m) => m.type === "state").dealer === pa.log.findLast((m) => m.type === "state").you ? pa : pb2;
+  dealer.ws.send(JSON.stringify({ type: "deal" })); await sleep(300);
+  for (const q of [pa, pb2]) q.ws.send(JSON.stringify({ type: "vote", card: "5" })); await sleep(300);
+  dealer.ws.send(JSON.stringify({ type: "reveal" })); await sleep(400);
+  assert.equal(sp.log.findLast((m) => m.type === "state").revealAgree, true, "revealAgree true when all were on one row");
+  dealer.ws.send(JSON.stringify({ type: "deal" })); await sleep(300);
+  pa.ws.send(JSON.stringify({ type: "vote", card: "5" })); pb2.ws.send(JSON.stringify({ type: "vote", card: "8" })); await sleep(300);
+  dealer.ws.send(JSON.stringify({ type: "reveal" })); await sleep(400);
+  assert.equal(sp.log.findLast((m) => m.type === "state").revealAgree, false, "revealAgree false when split");
+  pa.ws.send(JSON.stringify({ type: "leave" })); await sleep(500);
+  assert.equal(sp.ws.readyState, 1, "a player remains: spectator stays");
+  pb2.ws.send(JSON.stringify({ type: "leave" })); await sleep(1000);
+  assert.ok(sp.log.some((m) => m.type === "closed" && m.reason === "empty"), "spectator told the room is empty");
+  assert.equal(sp.ws.readyState, 3, "spectator socket closed");
+}
 await lifecycle("leave");
 await lifecycle("close");
 pb.close();

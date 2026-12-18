@@ -10,6 +10,7 @@ const CLOSED: Record<string, string> = {
   pitboss: "This room was closed by the Pit Boss.",
   idle: "This room closed after 2 days of inactivity.",
   ttl: "This room closed after reaching its 7-day limit.",
+  empty: "Everyone left this room.",
   tables: "All tables are full, try again later.",
 };
 

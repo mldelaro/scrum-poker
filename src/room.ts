@@ -16,7 +16,7 @@ export type Phase = "waiting" | "voting" | "revealed";
 export type Spectator = { id: string; name: string | null };
 /** Result of a finished round: the majority value(s) (several when tied), empty when nobody voted a card. */
 export type Done = { round: number; majority: Card[] };
-export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; history?: Done[]; spectators?: Spectator[]; created?: number; active?: number };
+export type Room = { players: Player[]; dealer: string | null; phase: Phase; round: number; history?: Done[]; spectators?: Spectator[]; created?: number; active?: number; revealAgree?: boolean };
 
 export const newRoom = (now = Date.now()): Room => ({ players: [], dealer: null, phase: "waiting", round: 1, created: now, active: now });
 
@@ -124,6 +124,7 @@ export function clear(room: Room, id: string): boolean {
     if (p.vote) p.voteSeq = (p.voteSeq ?? 0) + 1;
     p.vote = p.hover = null;
   }
+  delete room.revealAgree;
   return true;
 }
 
@@ -144,6 +145,7 @@ export function vote(room: Room, id: string, card: Card): boolean {
 export function reveal(room: Room, id: string): boolean {
   if (room.dealer !== id || room.phase !== "voting" || !room.players.some((p) => p.vote)) return false;
   room.phase = "revealed";
+  room.revealAgree = groupRows(room.players.map((p) => ({ id: p.id, vote: p.vote }))).consensus; // agreement BEFORE anyone moves; "?" counts as a value like a row
   return true;
 }
 
@@ -155,6 +157,7 @@ export function deal(room: Room, id: string): boolean {
     room.round++;
   }
   room.phase = "voting";
+  delete room.revealAgree;
   for (const p of room.players) p.vote = p.hover = null;
   return true;
 }
@@ -210,6 +213,7 @@ export function view(room: Room, you: string, now = Date.now()) {
     dealer: room.dealer,
     phase: room.phase,
     revealed: room.phase === "revealed",
+    revealAgree: room.phase === "revealed" && !!room.revealAgree, // everyone was on one row at the moment of the reveal
     round: room.round,
     history: room.history ?? [],
     spectators: (room.spectators ?? []).map((s) => ({ id: s.id, name: s.name })), // name null = anonymous

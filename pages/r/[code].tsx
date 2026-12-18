@@ -9,7 +9,7 @@ import { LINK_SLOW_MS, PING_MS, SLOW_RTT_MS } from "../../src/limits";
 type Net = "ok" | "slow" | "away";
 type Link = "ok" | "slow" | "reconnecting"; // own connection to the room
 type Player = { id: string; name: string; net: Net; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
-type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; history: { round: number; majority: Card[] }[]; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
+type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; history: { round: number; majority: Card[] }[]; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null; revealAgree?: boolean };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
 const label = (c: Card) => (c === "coffee" ? "☕" : c);
@@ -213,6 +213,11 @@ export default function Room() {
       s.on("message", (m) => { if (m.type === "pong") { lastPong = Date.now(); lag = lastPong - sent > SLOW_RTT_MS; setLink("ok"); } });
       wire(s);
     };
+    // One bubble per seat: same pop as a reaction. Late seq = unique, so the keyframe replays.
+    const pop = (emoji: string, ids: string[], seq = Date.now()) => {
+      setReacts((r) => ({ ...r, ...Object.fromEntries(ids.map((id) => [id, { emoji, seq }])) }));
+      setTimeout(() => setReacts((r) => Object.fromEntries(Object.entries(r).filter(([k, v]) => !(ids.includes(k) && v.seq === seq)))), 3000);
+    };
     const wire = (s: Socket) => {
     // Entrance vs page slide: a state that arrives while the home<->room slide still runs (~450ms) waits for it, so the room never slides twice. Later messages queue behind it, in order.
     let gate: Promise<void> | null = null;
@@ -230,6 +235,7 @@ export default function Room() {
         if (!prevSt.current) { setIntro(true); setTimeout(() => setIntro(false), 1200); }
         st.players.forEach((p) => { if (p.voted && !p.coffee && prevSt.current?.players.find((x) => x.id === p.id)?.coffee) turned.current[p.id] = p.voteSeq; });
         if (!prevSt.current || (st.phase === "voting" && prevSt.current.phase === "waiting")) handKey.current = st.round; // only the first deal (waiting -> voting) or entering the room builds a hand: later voting states and Deal next round keep it, so no deal-in replays
+        if (st.revealAgree && prevSt.current && !prevSt.current.revealed) pop("🤝", st.players.map((p) => p.id)); // handshake on every seat, only on the move into revealed
         prevSt.current = st;
         setState(st);
         if (st.revealed || st.round !== round.current) setCues({});
@@ -244,10 +250,8 @@ export default function Room() {
         if (m.on) setTimeout(() => setCues((x) => (x[m.playerId]?.seq === m.seq ? { ...x, [m.playerId]: { ...x[m.playerId], on: false } } : x)), 20000); // marker expires 20s after that player's last hover event
         return { ...c, [m.playerId]: { on: m.on, slot: m.on ? slot : Math.max(prev, 0), seq: m.seq } };
       });
-      else if (m.type === "react") {
-        setReacts((r) => ({ ...r, [m.playerId]: { emoji: m.emoji, seq: m.seq } }));
-        setTimeout(() => setReacts((r) => (r[m.playerId]?.seq === m.seq ? Object.fromEntries(Object.entries(r).filter(([k]) => k !== m.playerId)) : r)), 3000);
-      } else if (m.type === "note") {
+      else if (m.type === "react") pop(m.emoji, [m.playerId], m.seq);
+      else if (m.type === "note") {
         const t = { id: Math.random(), text: `${m.name} ${NOTES[m.kind]}` };
         setToasts((x) => [...x.slice(-3), t]);
         setTimeout(() => setToasts((x) => x.filter((y) => y.id !== t.id)), 3000);

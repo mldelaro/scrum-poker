@@ -4,7 +4,7 @@ import { defineRoom } from "void/ws";
 import { same } from "../../src/same";
 import { Registry } from "../../durable-objects/registry";
 import { clear, cleanName, connected, deal, DECK, expireAway, expireSilent, fits, fix, hover, join, leave, markAway, MAX_ROUNDS, net, newRoom, react, REACTIONS, rejoin, reveal, roomEnds, roomExpiry, seen, unwatch, view, vote, watch, type Player, type Room } from "../../src/room";
-import { MAX_BUCKETS, MAX_SOCKETS, TOUCH_MS } from "../../src/limits";
+import { AWAY_GRACE_MS, MAX_BUCKETS, MAX_SOCKETS, TOUCH_MS } from "../../src/limits";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
@@ -25,7 +25,7 @@ const Server = z.union([
   z.object({ type: z.literal("pong") }),
   z.object({ type: z.literal("hover"), playerId: z.string(), on: z.boolean(), seq: z.number() }),
   z.object({ type: z.literal("react"), playerId: z.string(), emoji: z.enum(REACTIONS), seq: z.number() }),
-  z.object({ type: z.literal("closed"), reason: z.enum(["pitboss", "idle", "ttl", "tables"]) }),
+  z.object({ type: z.literal("closed"), reason: z.enum(["pitboss", "idle", "ttl", "tables", "empty"]) }),
   z.object({ type: z.literal("note"), kind: z.enum(["join", "leave", "dealer"]), name: z.string() }),
   z.object({ type: z.literal("error"), code: z.enum(["full", "rejoin", "name", "noroom", "rounds"]) }),
 ]);
@@ -79,7 +79,8 @@ async function settle(ctx: Hook, room: Room, gone: Player[], before: string | nu
     netSig.delete(ctx.id);
     await ctx.storage.deleteAll();
     await report(ctx.params.code!, room);
-    return void (await Promise.all(rest.map((c) => c.close(1000, "ended")))); // only spectators can be left
+    await Promise.all(rest.map((c) => c.send({ type: "closed", reason: "empty" }).catch(() => {}))); // only spectators can be left: they go home
+    return void (await Promise.all(rest.map((c) => { buckets.delete(c.id); return c.close(1000, "ended"); })));
   }
   rooms.set(ctx.id, room);
   await ctx.storage.put("room", room);
@@ -124,7 +125,7 @@ async function drop(ctx: Hook, conn: { id: string; state?: unknown }, explicit =
 type Hook = Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0];
 // Deletes the room completely: tells everyone why, closes their sockets (except `keep`), wipes storage and the registry entry.
 // sweep = called by the registry alarm: the registry drops the entry itself (calling back into it while its alarm runs would deadlock).
-async function wipe(ctx: Hook, reason: "pitboss" | "idle" | "ttl", keep?: string, sweep = false) {
+async function wipe(ctx: Hook, reason: "pitboss" | "idle" | "ttl" | "empty", keep?: string, sweep = false) {
   rooms.delete(ctx.id);
   touched.delete(ctx.id);
   netSig.delete(ctx.id);
@@ -258,9 +259,11 @@ export default defineRoom({
     const { request } = ctx;
     if (request.method !== "POST" || request.headers.get("cf-connecting-ip") || !(await same(request.headers.get("x-pitboss") ?? "", String(env.PIT_BOSS_PASSWORD)))) return new Response("Not found", { status: 404 });
     const why = request.headers.get("x-reason");
-    if (why === "empty") { // registry sweep after the grace: delete only when no socket is connected (also clears ghosts left by a missed close event)
-      if ([...ctx.room.getConnections()].length) return new Response("alive", { status: 409 });
-      await wipe(ctx, "idle", undefined, true);
+    if (why === "empty") { // registry sweep after the grace: delete when no player is left (away seats past their grace don't count; spectators never keep a room) or no socket is connected (ghosts)
+      const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room")), now = Date.now();
+      const noPlayers = !room || room.players.every((p) => p.away && now - p.away >= AWAY_GRACE_MS);
+      if (!noPlayers && [...ctx.room.getConnections()].length) return new Response("alive", { status: 409 });
+      await wipe(ctx, "empty", undefined, true);
       return new Response("closed", { status: 200 });
     }
     if (why === "idle" || why === "ttl") { // registry sweep: only delete what is really expired by the room's own record
