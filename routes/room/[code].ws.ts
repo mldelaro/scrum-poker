@@ -3,12 +3,13 @@ import { env } from "void/env";
 import { defineRoom } from "void/ws";
 import { same } from "../../src/same";
 import { Registry } from "../../durable-objects/registry";
-import { clear, cleanName, deal, DECK, fits, fix, hover, join, leave, MAX_ROUNDS, newRoom, react, REACTIONS, reveal, roomEnds, roomExpiry, unwatch, view, vote, watch, type Room } from "../../src/room";
+import { clear, cleanName, connected, deal, DECK, expireAway, fits, fix, hover, join, leave, markAway, MAX_ROUNDS, net, newRoom, react, REACTIONS, rejoin, reveal, roomEnds, roomExpiry, seen, unwatch, view, vote, watch, type Player, type Room } from "../../src/room";
 import { MAX_BUCKETS, MAX_SOCKETS, TOUCH_MS } from "../../src/limits";
 
 const Card = z.enum(DECK);
 const Client = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("join"), name: z.string().max(100) }),
+  z.object({ type: z.literal("join"), name: z.string().max(100), cid: z.string().regex(/^[A-Za-z0-9-]{16,64}$/).optional() }), // cid: secret seat key kept by the client so a reconnect gets its seat back
+  z.object({ type: z.literal("ping"), slow: z.boolean().optional() }), // heartbeat; slow = the client measured a round trip over SLOW_RTT_MS
   z.object({ type: z.literal("hover"), card: Card.nullable() }),
   z.object({ type: z.literal("vote"), card: Card }),
   z.object({ type: z.literal("reveal") }),
@@ -21,6 +22,7 @@ const Client = z.discriminatedUnion("type", [
 // Server messages are built by `view()`, which only includes vote values after reveal.
 const Server = z.union([
   z.looseObject({ type: z.literal("state") }),
+  z.object({ type: z.literal("pong") }),
   z.object({ type: z.literal("hover"), playerId: z.string(), on: z.boolean(), seq: z.number() }),
   z.object({ type: z.literal("react"), playerId: z.string(), emoji: z.enum(REACTIONS), seq: z.number() }),
   z.object({ type: z.literal("closed"), reason: z.enum(["pitboss", "idle", "ttl", "tables"]) }),
@@ -55,38 +57,67 @@ const touched = new Map<string, number>(); // last time activity was persisted/r
 const report = (code: string, room: Room) =>
   (room.players.length ? Registry.get("all").set(code, { players: room.players.length, spectators: room.spectators?.length ?? 0, phase: room.phase, round: room.round }) : Registry.get("all").remove(code)).catch(() => {});
 
-// Removes a player or spectator now (Leave button or socket close), hands off dealer, tells the rest. Safe to call twice.
-async function drop(ctx: Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0], id: string, explicit = false) {
-  buckets.delete(id);
-  const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
-  if (!room) return;
-  const before = room.dealer;
-  const gone = leave(room, id);
-  if (!gone && !unwatch(room, id)) return;
-  room.active = Date.now(); // leaving counts as activity
-  const rest = [...ctx.room.getConnections()].filter((c) => c.id !== id);
+// A seat is keyed by the player id, not the socket id: a reconnect with the same cid gets a new socket on the old seat.
+const pid = (c: { id: string; state?: unknown }) => (c.state as { pid?: string } | undefined)?.pid ?? c.id;
+// Last broadcast net status per room: a status change (slow/ok) is pushed when a heartbeat notices it. shortcut: in memory, a hibernated room re-sends once.
+const netSig = new Map<string, string>();
+const sig = (room: Room, now: number) => room.players.map((p) => net(p, now)[0]).join("");
+
+// Announces the new state to everyone connected.
+const push = async (ctx: Hook, room: Room, now = Date.now()) => {
+  netSig.set(ctx.id, sig(room, now));
+  await Promise.all([...ctx.room.getConnections()].map((c) => c.send(view(room, pid(c), now))));
+};
+
+// Tail of every removal (Leave, away, grace expiry): persist, tell the rest, hand off the dealer, end an empty room.
+async function settle(ctx: Hook, room: Room, gone: Player[], before: string | null, explicit: boolean) {
+  const rest = [...ctx.room.getConnections()];
   const end = roomEnds(room, explicit);
-  if (end === "grace") { // keep the (player-less) room GRACE_MS for a refresh; the registry sweep deletes it if nobody is back
-    rooms.set(ctx.id, room);
-    await ctx.storage.put("room", room);
-    return void (await Registry.get("all").empty(ctx.params.code!).catch(() => {}));
-  }
   if (end === "delete") {
     rooms.delete(ctx.id);
     touched.delete(ctx.id);
+    netSig.delete(ctx.id);
     await ctx.storage.deleteAll();
     await report(ctx.params.code!, room);
     return void (await Promise.all(rest.map((c) => c.close(1000, "ended")))); // only spectators can be left
   }
   rooms.set(ctx.id, room);
   await ctx.storage.put("room", room);
-  void report(ctx.params.code!, room);
-  if (gone) await Promise.all(rest.map((c) => c.send({ type: "note", kind: "leave", name: gone.name })));
-  if (room.dealer !== before) {
-    const d = room.players.find((p) => p.id === room.dealer)!;
-    await Promise.all(rest.map((c) => c.send({ type: "note", kind: "dealer", name: d.name })));
+  if (!room.players.length || !connected(room)) await Registry.get("all").empty(ctx.params.code!).catch(() => {}); // only away seats left: the sweep expires them after the grace
+  else void report(ctx.params.code!, room);
+  for (const g of gone) await Promise.all(rest.map((c) => c.send({ type: "note", kind: "leave", name: g.name })));
+  const d = room.players.find((p) => p.id === room.dealer);
+  if (room.dealer !== before && d) await Promise.all(rest.map((c) => c.send({ type: "note", kind: "dealer", name: d.name })));
+  await push(ctx, room);
+}
+
+// Drops players whose away grace ran out. True when something changed.
+async function reap(ctx: Hook, room: Room, now: number) {
+  const before = room.dealer;
+  const gone = expireAway(room, now);
+  if (!gone.length) return false;
+  await settle(ctx, room, gone, before, true); // nobody left at all: the room ends now
+  return true;
+}
+
+// Leave button: removes the seat now. Socket close: the player stays as "away" (seat and vote kept) until the grace runs out. Spectators are removed either way.
+async function drop(ctx: Hook, conn: { id: string; state?: unknown }, explicit = false) {
+  buckets.delete(conn.id);
+  const room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
+  if (!room) return;
+  const id = pid(conn);
+  if (!explicit && [...ctx.room.getConnections()].some((c) => c.id !== conn.id && pid(c) === id)) return; // the seat already reconnected on another socket
+  const now = Date.now();
+  const before = room.dealer;
+  let gone: Player[] = [];
+  if (!explicit && markAway(room, id, now)) { /* seat kept */ }
+  else {
+    const g = leave(room, id);
+    if (g) gone = [g];
+    else if (!unwatch(room, id)) return;
   }
-  await Promise.all(rest.map((c) => c.send(view(room, c.id))));
+  room.active = now; // leaving counts as activity
+  await settle(ctx, room, gone, before, explicit);
 }
 
 type Hook = Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>[0];
@@ -95,6 +126,7 @@ type Hook = Parameters<NonNullable<Parameters<typeof defineRoom>[0]["onClose"]>>
 async function wipe(ctx: Hook, reason: "pitboss" | "idle" | "ttl", keep?: string, sweep = false) {
   rooms.delete(ctx.id);
   touched.delete(ctx.id);
+  netSig.delete(ctx.id);
   await ctx.storage.deleteAll();
   const all = [...ctx.room.getConnections()].filter((c) => c.id !== keep);
   await Promise.all(all.map((c) => c.send({ type: "closed", reason }).catch(() => {})));
@@ -110,6 +142,7 @@ export default defineRoom({
   },
   async onMessage(ctx, msg) {
     const { connection: me, room: hub } = ctx;
+    const id = pid(me);
     if (!allow(me.id, msg.type === "hover")) return;
     let room = rooms.get(ctx.id) ?? (await ctx.storage.get<Room>("room"));
     const now = Date.now();
@@ -117,6 +150,14 @@ export default defineRoom({
     if (dead) {
       await wipe(ctx, dead, me.id);
       room = undefined;
+    }
+    if (msg.type === "ping") { // heartbeat: not activity (an open idle tab must not keep a room alive), never creates a room
+      await me.send({ type: "pong" });
+      if (!room) return;
+      rooms.set(ctx.id, room);
+      seen(room, id, now, msg.slow);
+      if (!(await reap(ctx, room, now)) && netSig.get(ctx.id) !== sig(room, now)) await push(ctx, room, now);
+      return;
     }
     if (msg.type === "watch" && !room?.players.length) { // never creates a room
       await me.send({ type: "error", code: "noroom" });
@@ -126,13 +167,15 @@ export default defineRoom({
     fix(room); // rooms stored by older versions
     rooms.set(ctx.id, room);
     room.active = now; // any client message counts as activity; persisted at most once a minute
+    if (await reap(ctx, room, now) && !room.players.length) { room = newRoom(now); rooms.set(ctx.id, room); } // grace-expired away seats go before this message is handled; nobody left: a fresh room
+    seen(room, id, now);
     if (now - (touched.get(ctx.id) ?? 0) >= TOUCH_MS && room.players.length) {
       touched.set(ctx.id, now);
       await ctx.storage.put("room", room);
       void report(ctx.params.code!, room);
     }
 
-    const sendAll = () => Promise.all([...hub.getConnections()].map((c) => c.send(view(room, c.id))));
+    const sendAll = () => push(ctx, room);
     const save = async () => {
       if (!fits(room)) throw new Error("room too large"); // unreachable with the player/spectator caps; hard guard
       touched.set(ctx.id, now);
@@ -140,6 +183,13 @@ export default defineRoom({
     };
 
     if (msg.type === "join") {
+      const back = msg.cid ? rejoin(room, msg.cid, now) : undefined; // same client inside the grace: its seat, vote and role come back
+      if (back) {
+        me.setState({ pid: back.id });
+        await save();
+        void report(ctx.params.code!, room);
+        return void (await sendAll());
+      }
       const name = cleanName(msg.name);
       if (!name) return me.send({ type: "error", code: "name" });
       if (!room.players.length && !(await Registry.get("all").reserve(ctx.params.code!).catch(() => false))) { // new room: take one of the 30 slots first
@@ -148,7 +198,7 @@ export default defineRoom({
         await me.send({ type: "closed", reason: "tables" });
         return me.close(1008, "full");
       }
-      if (!join(room, me.id, name)) {
+      if (!join(room, me.id, name, msg.cid)) {
         await me.send({ type: "error", code: "full" });
         return me.close(1008, "full");
       }
@@ -169,34 +219,34 @@ export default defineRoom({
     }
 
     if (msg.type === "leave") {
-      await drop(ctx, me.id, true);
+      await drop(ctx, me, true);
       return me.close(1000, "left");
     }
 
-    const player = room.players.find((p) => p.id === me.id);
-    const spectator = room.spectators?.some((s) => s.id === me.id);
+    const player = room.players.find((p) => p.id === id);
+    const spectator = room.spectators?.some((s) => s.id === id);
     if (!player && !spectator) return me.send({ type: "error", code: "rejoin" });
 
     if (!player) return; // spectators watch only: no votes, hovers or reactions
 
     if (msg.type === "react") {
-      const r = react(room, me.id, msg.emoji);
+      const r = react(room, id, msg.emoji);
       if (r) await hub.broadcast(r);
       return;
     }
 
     if (msg.type === "hover") {
-      const h = hover(room, me.id, msg.card); // not persisted: cosmetic only. Others learn that it moved, never which card.
+      const h = hover(room, id, msg.card); // not persisted: cosmetic only. Others learn that it moved, never which card.
       if (h) await hub.broadcast(h, [me.id]);
       return;
     }
     // A pick/clear ends hover at the source (the picked card unmounts, so no pointerleave ever arrives): others drop the marker now.
-    const ends = msg.type === "vote" || msg.type === "clear" ? (msg.type === "vote" ? [me.id] : room.players.map((p) => p.id)).flatMap((id) => hover(room, id, null) ?? []) : [];
-    const ok = msg.type === "clear" ? clear(room, me.id) : msg.type === "vote" ? vote(room, me.id, msg.card) : msg.type === "reveal" ? reveal(room, me.id) : deal(room, me.id);
-    if (!ok && msg.type === "deal" && room.dealer === me.id && room.phase === "revealed" && room.round >= MAX_ROUNDS) return me.send({ type: "error", code: "rounds" });
+    const ends = msg.type === "vote" || msg.type === "clear" ? (msg.type === "vote" ? [id] : room.players.map((p) => p.id)).flatMap((id) => hover(room, id, null) ?? []) : [];
+    const ok = msg.type === "clear" ? clear(room, id) : msg.type === "vote" ? vote(room, id, msg.card) : msg.type === "reveal" ? reveal(room, id) : deal(room, id);
+    if (!ok && msg.type === "deal" && room.dealer === id && room.phase === "revealed" && room.round >= MAX_ROUNDS) return me.send({ type: "error", code: "rounds" });
     if (ok) {
       await save();
-      await Promise.all(ends.map((h) => hub.broadcast(h, h.playerId === me.id ? [me.id] : [])));
+      await Promise.all(ends.map((h) => hub.broadcast(h, h.playerId === id ? [me.id] : [])));
       if (msg.type !== "vote") void report(ctx.params.code!, room);
       await sendAll();
     }
@@ -221,6 +271,6 @@ export default defineRoom({
     return new Response("closed", { status: 200 });
   },
   async onClose(ctx) {
-    await drop(ctx, ctx.connection.id);
+    await drop(ctx, ctx.connection);
   },
 });

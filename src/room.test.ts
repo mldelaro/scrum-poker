@@ -1,8 +1,8 @@
 // Run: node src/room.test.ts
 import assert from "node:assert/strict";
-import { GRACE_MS, MAX_ROUNDS } from "./limits.ts";
+import { AWAY_GRACE_MS, MAX_PLAYERS, SLOW_MS, MAX_ROUNDS } from "./limits.ts";
 import { markEmpty, probeDue, reserve, type Rooms } from "./registry.ts";
-import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, roomEnds, stats, unwatch, view, vote, watch } from "./room.ts";
+import { clear, fits, cleanName, deal, DECK, groupRows, handCards, HIDDEN, hover, inferno, fix, join, leave, MAX_SPECTATORS, newRoom, react, reveal, roomEnds, stats, unwatch, view, vote, watch , connected, expireAway, markAway, net, rejoin, seen } from "./room.ts";
 
 assert.equal(cleanName("  \u0007Al\u200bice  "), "Alice");
 assert.equal(cleanName("  \n "), null);
@@ -256,5 +256,36 @@ leave(er, "b"); assert.equal(roomEnds(er, false), "delete", "spectators only: de
 unwatch(er, "s"); assert.equal(roomEnds(er, true), "delete", "explicit Leave: delete now");
 assert.equal(roomEnds(er, false), "grace", "socket closed, nobody left: grace");
 const rg: Rooms = {}; reserve(rg, "ABCDE", 1000, undefined, { players: 2 }); markEmpty(rg, "ABCDE", 2000);
-assert.ok(rg.ABCDE.empty === 2000 && !probeDue(rg.ABCDE, 2000 + GRACE_MS - 1) && probeDue(rg.ABCDE, 2000 + GRACE_MS), "probe after the grace");
+assert.ok(rg.ABCDE.empty === 2000 && !probeDue(rg.ABCDE, 2000 + AWAY_GRACE_MS - 1) && probeDue(rg.ABCDE, 2000 + AWAY_GRACE_MS), "probe after the grace");
 reserve(rg, "ABCDE", 3000); assert.equal(rg.ABCDE.empty, undefined, "a rejoin clears the mark");
+
+// drop-in/drop-out: away keeps seat and vote; rejoin by cid restores it; the grace ends the seat; slow vs ok by lastSeen
+const T = 1_000_000;
+const dr = newRoom(T); join(dr, "a", "A", "cid-a-0000000000000"); join(dr, "b", "B", "cid-b-0000000000000"); join(dr, "c", "C");
+dr.phase = "voting"; vote(dr, "a", "5"); vote(dr, "b", "8");
+for (const id of ["a", "b", "c"]) seen(dr, id, T);
+assert.deepEqual(view(dr, "c", T + 1000).players.map((p) => p.net), ["ok", "ok", "ok"]);
+assert.equal(net(dr.players[0], T + SLOW_MS), "ok", "exactly SLOW_MS is still ok");
+assert.equal(net(dr.players[0], T + SLOW_MS + 1), "slow", "no sign of life past SLOW_MS: slow");
+seen(dr, "a", T + SLOW_MS + 1); assert.equal(net(dr.players[0], T + SLOW_MS + 2), "ok", "a heartbeat clears slow");
+seen(dr, "a", T + 20_000, true); assert.equal(net(dr.players[0], T + 20_001), "slow", "own slow report");
+seen(dr, "a", T + 21_000, false); assert.equal(net(dr.players[0], T + 21_001), "ok");
+// away: dealer a loses the socket; seat, vote and dealer role stay; counts include it
+markAway(dr, "a", T + 30_000);
+assert.equal(dr.dealer, "a", "dealer stays during the grace");
+const av = view(dr, "b", T + 30_001);
+assert.ok(av.players[0].net === "away" && av.players[0].voted && av.players.length === 3, "away seat keeps its vote and counts in Y");
+assert.equal(av.players.filter((p) => p.voted).length, 2, "X/Y: votes from away players still count");
+assert.ok(!JSON.stringify(av).includes("cid-a"), "the seat key never leaves the server");
+assert.deepEqual(expireAway(dr, T + 30_000 + AWAY_GRACE_MS - 1), [], "inside the grace nobody is dropped");
+assert.ok(rejoin(dr, "cid-a-0000000000000", T + 40_000)?.id === "a" && dr.players[0].away === undefined && dr.dealer === "a" && dr.players[0].vote === "5", "rejoin inside the grace restores seat, vote and role");
+assert.equal(rejoin(dr, "nope-nope-nope-nope", T), undefined);
+// past the grace: dropped, dealer goes to a connected player
+markAway(dr, "a", T + 50_000); markAway(dr, "b", T + 50_000);
+const gone = expireAway(dr, T + 50_000 + AWAY_GRACE_MS);
+assert.deepEqual(gone.map((p) => p.id), ["a", "b"]);
+assert.ok(dr.dealer === "c" && dr.players.length === 1 && connected(dr), "dealer handoff to the connected player");
+markAway(dr, "c", T + 200_000); assert.ok(!connected(dr), "only away seats left");
+// away seats count against the cap
+const cap = newRoom(); for (let i = 0; i < MAX_PLAYERS; i++) { join(cap, "p" + i, "P" + i); markAway(cap, "p" + i); }
+assert.ok(!join(cap, "late", "Late"), "a full room of away players refuses a new player");

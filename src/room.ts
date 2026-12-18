@@ -4,10 +4,13 @@ export type Card = (typeof DECK)[number];
 export const HIDDEN: readonly Card[] = ["0", "34", "55", "110"]; // fanned out from "?" in the hand
 export const REACTIONS = ["👍", "👎", "😂", "🤔", "😮", "🎉", "☕", "🔥"] as const;
 export type Reaction = (typeof REACTIONS)[number];
-import { IDLE_MS, MAX_PLAYERS, MAX_ROUNDS, MAX_ROOM_BYTES, MAX_SPECTATORS, TTL_MS } from "./limits.ts";
+import { AWAY_GRACE_MS, IDLE_MS, MAX_PLAYERS, MAX_ROUNDS, MAX_ROOM_BYTES, MAX_SPECTATORS, SLOW_MS, TTL_MS } from "./limits.ts";
 export { MAX_PLAYERS, MAX_ROUNDS, MAX_SPECTATORS };
 
-export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number } };
+export type Player = { id: string; name: string; vote: Card | null; hover: Card | null; seq?: number; voteSeq?: number; rseq?: number; rt?: { n: number; at: number }; cid?: string; seen?: number; away?: number; lag?: boolean };
+/** Network status others see. away = socket closed, seat kept for AWAY_GRACE_MS. slow = no sign of life for SLOW_MS on an open socket, or the player reports a slow round trip. */
+export type Net = "ok" | "slow" | "away";
+export const net = (p: Player, now = Date.now()): Net => (p.away ? "away" : p.lag || now - (p.seen ?? now) > SLOW_MS ? "slow" : "ok");
 export type Phase = "waiting" | "voting" | "revealed";
 /** name null = anonymous. */
 export type Spectator = { id: string; name: string | null };
@@ -29,25 +32,49 @@ export function cleanName(raw: string): string | null {
   return s || null;
 }
 
-export function join(room: Room, id: string, name: string): boolean {
+/** cid is the client's secret seat key (never sent to anyone): a socket that presents it inside the grace takes its seat back. */
+export function join(room: Room, id: string, name: string, cid?: string): boolean {
   if (room.players.some((p) => p.id === id)) return true;
   if (room.players.length >= MAX_PLAYERS) return false;
-  room.players.push({ id, name, vote: null, hover: null });
+  room.players.push({ id, name, vote: null, hover: null, cid });
   room.dealer ??= id;
   return true;
 }
 
-/** Removes the player; the next player becomes dealer if the dealer left. Returns the leaver. */
+/** Returns the seat held for this cid (away or not), back online. */
+export function rejoin(room: Room, cid: string, now = Date.now()): Player | undefined {
+  const p = room.players.find((p) => p.cid === cid);
+  if (p) { delete p.away; p.seen = now; p.lag = false; }
+  return p;
+}
+/** Socket closed without Leave: the seat and vote stay. */
+export function markAway(room: Room, id: string, now = Date.now()): boolean {
+  const p = room.players.find((p) => p.id === id);
+  if (p) p.away = now;
+  return !!p;
+}
+/** Heartbeat or any message from a player; lag = the player's own report of a slow round trip. */
+export function seen(room: Room, id: string, now: number, lag?: boolean) {
+  const p = room.players.find((p) => p.id === id);
+  if (p) { p.seen = now; if (lag !== undefined) p.lag = lag; }
+}
+/** Removes players whose grace ran out (dealer handoff as for a Leave). Returns them. */
+export const expireAway = (room: Room, now = Date.now()): Player[] =>
+  room.players.filter((p) => p.away && now - p.away >= AWAY_GRACE_MS).flatMap((p) => leave(room, p.id) ?? []);
+/** True while at least one player has a live socket. */
+export const connected = (room: Room) => room.players.some((p) => !p.away);
+
+/** Removes the player; the next player becomes dealer if the dealer left (a connected one if there is one). Returns the leaver. */
 export function leave(room: Room, id: string): Player | undefined {
   const i = room.players.findIndex((p) => p.id === id);
   if (i < 0) return;
   const [gone] = room.players.splice(i, 1);
-  if (room.dealer === id) room.dealer = room.players[0]?.id ?? null;
+  if (room.dealer === id) room.dealer = (room.players.find((p) => !p.away) ?? room.players[0])?.id ?? null;
   return gone;
 }
 
 /** What to do once someone has been removed. Rule: players left -> keep. No players: spectators present -> delete now (they are closed);
- * nobody at all -> delete now after an explicit Leave, else keep for GRACE_MS (socket closed: refresh or network drop) and let the registry sweep delete it. */
+ * nobody at all -> delete now after an explicit Leave, else keep for AWAY_GRACE_MS (socket closed: refresh or network drop) and let the registry sweep delete it. */
 export const roomEnds = (room: Room, explicit: boolean): "keep" | "delete" | "grace" =>
   room.players.length ? "keep" : room.spectators?.length || explicit ? "delete" : "grace";
 
@@ -173,7 +200,7 @@ export function groupRows(allVotes: { id: string; vote: Card | null }[]) {
 }
 
 /** What a client may see. A vote value only appears after reveal; before that, just `voted` (and `coffee`). */
-export function view(room: Room, you: string) {
+export function view(room: Room, you: string, now = Date.now()) {
   return {
     type: "state" as const,
     you,
@@ -187,6 +214,7 @@ export function view(room: Room, you: string) {
       id: p.id,
       name: p.name,
       voted: !!p.vote,
+      net: net(p, now),
       coffee: p.vote === "coffee", // the one value shown face-up during voting
       voteSeq: p.voteSeq ?? 0,
       vote: room.phase === "revealed" ? p.vote : null,

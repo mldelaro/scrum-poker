@@ -2,18 +2,28 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { connect } from "void/ws";
 import { DECK, groupRows, MAX_ROUNDS, handCards, HIDDEN, inferno, REACTIONS, type Card } from "../../src/room";
 import { DisplayName, loadName } from "../../src/DisplayName";
-import "../../src/style.css";
+import { hooks, useGo, useOnline } from "../../src/nav";
 
-type Player = { id: string; name: string; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
+type Net = "ok" | "slow" | "away";
+type Link = "ok" | "slow" | "reconnecting"; // own connection to the room
+type Player = { id: string; name: string; net: Net; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
 type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; history: { round: number; majority: Card[] }[]; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
 const label = (c: Card) => (c === "coffee" ? "☕" : c);
 const NOTES = { join: "joined", leave: "left", dealer: "is now the dealer" };
 const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code.", rounds: `Round limit reached (${MAX_ROUNDS}). Start a new room.` };
+const PING_MS = 5000, SLOW_MS = 10_000, SLOW_RTT_MS = 1500; // keep in step with src/limits.ts
+const NET_LABEL = { slow: "Slow", away: "Away" } as const;
+// Per-tab secret that lets this tab take its seat back after a drop; the server never shares it.
+const seatKey = () => { try { return sessionStorage.getItem("poker-cid") ?? (sessionStorage.setItem("poker-cid", crypto.randomUUID()), sessionStorage.getItem("poker-cid")!); } catch { return crypto.randomUUID(); } };
 const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 0/34/55/110 fan out from "?"
 
 export default function Room() {
+  const nav = useGo();
+  const online = useOnline();
+  const [link, setLink] = useState<Link>("ok");
+  const ro = link === "reconnecting" || !online; // no live socket: the last state stays visible, read-only
   const [code, setCode] = useState("");
   const [name, setName] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -101,10 +111,31 @@ export default function Room() {
 
   useEffect(() => {
     if (!(spec || name) || !code) return;
-    const s = connect("/room/:code", { params: { code } });
-    sock.current = s;
-    const enter = () => { const c = cur.current; s.send(spec ? { type: "watch", ...(c.anon || !c.name ? {} : { name: c.name }) } : { type: "join", name: c.name }); };
-    s.on("open", enter);
+    // Own socket with exponential backoff (1s, 2s, 4s ... 15s, jittered) and a 5s heartbeat: drop-in/drop-out friendly, the server keeps the seat for a minute.
+    let s: Socket, tries = 0, timer: ReturnType<typeof setTimeout>, beat: ReturnType<typeof setInterval>, sent = 0, lastPong = 0, lag = false, dead = false;
+    const enter = () => { const c = cur.current; s.send(spec ? { type: "watch", ...(c.anon || !c.name ? {} : { name: c.name }) } : { type: "join", name: c.name, cid: seatKey() }); };
+    const open = () => {
+      s = connect("/room/:code", { params: { code }, reconnect: false });
+      sock.current = s;
+      s.on("open", () => { tries = 0; lastPong = Date.now(); setLink("ok"); enter(); });
+      s.on("close", () => {
+        clearInterval(beat);
+        if (dead || left.current) return;
+        setLink("reconnecting");
+        timer = setTimeout(open, Math.min(15_000, 1000 * 2 ** tries++) * (0.75 + Math.random() * 0.5));
+      });
+      s.on("open", () => {
+        clearInterval(beat);
+        beat = setInterval(() => {
+          sent = Date.now();
+          s.send({ type: "ping", ...(lag ? { slow: true } : {}) });
+          setLink((l) => (l === "reconnecting" ? l : Date.now() - lastPong > SLOW_MS || lag ? "slow" : "ok"));
+        }, PING_MS);
+      });
+      s.on("message", (m) => { if (m.type === "pong") { lastPong = Date.now(); lag = lastPong - sent > SLOW_RTT_MS; setLink(lag ? "slow" : "ok"); } });
+      wire(s);
+    };
+    const wire = (s: Socket) => {
     s.on("message", (m) => {
       if (m.type === "state") {
         const st = m as unknown as State;
@@ -131,28 +162,32 @@ export default function Room() {
       } else if (m.type === "closed") {
         left.current = true; // no rejoin: the room is gone
         s.close();
-        location.assign(`/?closed=${m.reason}`);
+        nav(`/?closed=${m.reason}`);
       } else if (m.type === "error") {
         if (left.current) return;
         if (m.code === "rejoin") enter();
         else { setError(ERRORS[m.code]); setTimeout(() => setError(""), 4000); }
       }
     });
-    return () => s.close();
+    };
+    open();
+    return () => { dead = true; hooks.leaveHome = undefined; clearTimeout(timer); clearInterval(beat); s.close(); };
   }, [name, code, spec]);
 
   // Trailing-edge send: a card-to-card move cancels the pending "off", so others get one card->card change (new seq),
   // and a hover inside the ~100ms window is delayed, not dropped. Server also enforces ~10/s.
+  const tx = (m: Parameters<Socket["send"]>[0]) => { if (!ro) sock.current?.send(m); };
   const hover = (card: Card | null) => {
     clearTimeout(hoverTimer.current);
     const wait = card ? Math.max(0, 100 - (Date.now() - lastHover.current)) : 60;
-    hoverTimer.current = setTimeout(() => { lastHover.current = Date.now(); sock.current?.send({ type: "hover", card }); }, wait);
+    hoverTimer.current = setTimeout(() => { lastHover.current = Date.now(); tx({ type: "hover", card }); }, wait);
   };
   const pick = (card: Card, src?: Element) => {
+    if (ro) return;
     const el = src ?? document.querySelector(`[data-card="${card}"]`);
     if (el) { const r = el.getBoundingClientRect(); snap.current.set("c" + card, { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, el, t: Date.now() }); }
     clearTimeout(hoverTimer.current); lastHover.current = 0; // the server ends our hover on vote; a pending "off"/"on" must not fire after it
-    setMine(card); sock.current?.send({ type: "vote", card });
+    setMine(card); tx({ type: "vote", card });
   };
   // Drop target: before reveal, your own seat (plays the dragged card); after reveal, any row (plays that row's value).
   const dropCard = (x: number, y: number, card: Card): Card | null => {
@@ -188,8 +223,10 @@ export default function Room() {
     left.current = true;
     sock.current?.send({ type: "leave" });
     setState(null);
-    setTimeout(() => location.assign("/"), 250);
+    setTimeout(() => nav("/"), 250);
   };
+  hooks.leaveHome = () => { if (left.current) return false; leave(); return true; }; // header title = Leave, then home
+
   // Copies the room code or the invite link. Fallback for no/blocked Clipboard API: select a hidden input and execCommand.
   const copy = async (what: "Code" | "Room Link") => {
     const url = what === "Code" ? code : `${location.origin}/r/${code}`;
@@ -225,7 +262,7 @@ export default function Room() {
   if (!name && !spec) {
     return (
       <main>
-        <h1>Room <span>{code}</span></h1>
+        <h2 className="pitboss-title">Room <span>{code}</span></h2>
         <form className="panel row" onSubmit={(e) => { e.preventDefault(); const n = draft.trim().slice(0, 24); if (n) { localStorage.setItem("poker-name", n); cur.current = { name: n, anon: false }; setName(n); } }}>
           <DisplayName value={draft} onChange={setDraft} autoFocus />
           <button>Take a seat</button>
@@ -262,7 +299,6 @@ export default function Room() {
 
   return (
     <main>
-      <h1>Scrum <span>Poker</span></h1>
       <div className="panel row bar">
         <span className="chip">
           <span className="code">{code}</span>
@@ -272,8 +308,8 @@ export default function Room() {
         </span>
         <span className="sr-only" role="status" aria-live="polite">{copied ? `Copied ${copied}` : ""}</span>
         {state && ([
-          { k: "players" as const, icon: "♠", label: `${state.players.length} ${state.players.length === 1 ? "player" : "players"}, show list`, title: "Players", list: state.players.map((x) => ({ id: x.id, name: x.name as string | null, dealer: x.id === state.dealer })) },
-          ...(state.spectators.length ? [{ k: "watchers" as const, icon: "👁", label: `${state.spectators.length} watching`, title: "Watching", list: state.spectators.map((x) => ({ id: x.id, name: x.name, dealer: false })) }] : []),
+          { k: "players" as const, icon: "♠", label: `${state.players.length} ${state.players.length === 1 ? "player" : "players"}, show list`, title: "Players", list: state.players.map((x) => ({ id: x.id, name: x.name as string | null, dealer: x.id === state.dealer, net: x.net })) },
+          ...(state.spectators.length ? [{ k: "watchers" as const, icon: "👁", label: `${state.spectators.length} watching`, title: "Watching", list: state.spectators.map((x) => ({ id: x.id, name: x.name, dealer: false, net: "ok" as Net })) }] : []),
         ]).map((g) => (
           <span key={g.k} className="eye" data-pop={g.k} onPointerEnter={(e) => e.pointerType === "mouse" && eyeOpen(g.k)} onPointerLeave={(e) => e.pointerType === "mouse" && eyeShut(g.k)}
             onKeyDown={(e) => { if (e.key === "Escape" && eye === g.k) { setEye(null); e.currentTarget.querySelector("button")?.focus(); } }}>
@@ -282,13 +318,14 @@ export default function Room() {
             </button>
             {eye === g.k && (
               <div id={g.k} className="pop" role="group" aria-label={g.title}>
-                <ul>{g.list.map((x) => <li key={x.id} className={x.name ? "" : "anon"}>{x.name ?? "Anonymous"}{x.dealer && <b className="dtag"> Dealer</b>}{x.id === state.you ? " (you)" : ""}</li>)}</ul>
+                <ul>{g.list.map((x) => <li key={x.id} className={x.name ? "" : "anon"}>{x.name ?? "Anonymous"}{x.dealer && <b className="dtag"> Dealer</b>}{x.id === state.you ? " (you)" : ""}{x.net !== "ok" && x.id !== state.you ? ` (${NET_LABEL[x.net].toLowerCase()})` : ""}</li>)}</ul>
               </div>
             )}
           </span>
         ))}
         <button className="alt leave" onClick={leave}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M9 4H4v16h5M16 8l4 4-4 4M20 12H9" /></svg> Leave</button>
       </div>
+      {(ro || link === "slow") && <p className={`netbar ${ro ? "off" : ""}`} role="status">{!online ? "Offline, reconnecting" : link === "reconnecting" ? "Reconnecting…" : "Slow network"}{ro && state ? ". Showing the last state, read-only." : ""}</p>}
       {error && <p role="alert" className="panel">{error}</p>}
       {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
       {state && (
@@ -327,7 +364,7 @@ export default function Room() {
                     <div key={id} {...(id === state.you && own ? {} : { "data-pid": id, "data-flip": "1" })} className={`rcard${id === state.you ? " own" : ""}${r.card === "110" ? " fire" : ""}`}>
                       <div className={wig(id)}>{r.card === "110" && <div className="embers" aria-hidden><i /><i /><i /><i /><i /></div>}<div className="card" {...(id === state.you && own ? { "data-card": r.card } : {})} aria-hidden>{label(r.card)}</div></div>
                       {bubble(id)}
-                      <div className="name">{p.name}{id === state.you ? " (you)" : ""}{id === state.dealer ? " ★" : ""}</div>
+                      <div className="name">{p.name}{id === state.you ? " (you)" : ""}{id === state.dealer ? " ★" : ""}{p.net !== "ok" && id !== state.you ? ` · ${NET_LABEL[p.net]}` : ""}</div>
                     </div>
                   );
                 })}
@@ -341,9 +378,9 @@ export default function Room() {
         {state?.players.map((p) => {
           const peek = p.id !== state.you && cues[p.id]?.on ? cues[p.id] : null;
           const v = p.id === state.you ? own : null, coffee = v ? v === "coffee" : p.coffee; // own card known locally; others only via the server
-          const state_ = coffee ? "is on a coffee break" : p.voted || v ? "has voted" : peek ? "is looking at the cards" : "thinking";
+          const state_ = p.net === "away" ? "is away, seat held" : coffee ? "is on a coffee break" : p.voted || v ? "has voted" : peek ? "is looking at the cards" : "thinking";
           return (
-            <li key={p.id} className={`seat${p.id === state.you ? " own" : ""}${p.id === state.you && drag?.over ? " drop" : drag && p.id === state.you ? " target" : ""}`} aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
+            <li key={p.id} className={`seat${p.net === "away" ? " away" : ""}${p.id === state.you ? " own" : ""}${p.id === state.you && drag?.over ? " drop" : drag && p.id === state.you ? " target" : ""}`} aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
               {peek && <div key={peek.seq} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
               {/* coffee is the one pick shown face-up before the reveal */}
               {coffee ? <div className={wig(p.id)}><div key={v ?? p.voteSeq} data-card={v ?? undefined} className="card" aria-hidden>☕</div></div>
@@ -354,6 +391,7 @@ export default function Room() {
               {p.id === state.dealer && <div className="dealer-tag" aria-hidden>★ Dealer</div>}
               <div className="name" aria-hidden>{p.name}</div>
               {p.id === state.you && <div className="you-tag" aria-hidden>▲ You</div>}
+              {p.net !== "ok" && p.id !== state.you && <div className={`nettag ${p.net}`} aria-hidden>{p.net === "slow" ? "▂▄ " : "⏻ "}{NET_LABEL[p.net]}</div>}
             </li>
           );
         })}
@@ -389,15 +427,15 @@ export default function Room() {
 
       {isDealer && state && (
         <div className="row" style={{ justifyContent: "center", marginBottom: 14 }}>
-          {state.phase === "voting" ? <button disabled={voted === 0} onClick={() => sock.current?.send({ type: "reveal" })}>Reveal</button>
-            : <button className="deal" disabled={state.round >= MAX_ROUNDS && state.phase === "revealed"} onClick={() => sock.current?.send({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
+          {state.phase === "voting" ? <button disabled={voted === 0 || ro} onClick={() => tx({ type: "reveal" })}>Reveal</button>
+            : <button className="deal" disabled={ro || (state.round >= MAX_ROUNDS && state.phase === "revealed")} onClick={() => tx({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
           {state.phase === "revealed" && state.round >= MAX_ROUNDS && <b role="status">{ERRORS.rounds}</b>}
-          {state.phase === "voting" && <button className="danger" onClick={() => sock.current?.send({ type: "clear" })}>Clear all picks</button>}
+          {state.phase === "voting" && <button className="danger" disabled={ro} onClick={() => tx({ type: "clear" })}>Clear all picks</button>}
         </div>
       )}
       {state && !spec && (
         <div className="row reacts" role="group" aria-label="Send a reaction" style={{ justifyContent: "center", marginBottom: 14 }}>
-          {REACTIONS.map((e) => <button key={e} className="alt react" aria-label={`React ${e}`} onClick={() => sock.current?.send({ type: "react", emoji: e })}>{e}</button>)}
+          {REACTIONS.map((e) => <button key={e} disabled={ro} className="alt react" aria-label={`React ${e}`} onClick={() => tx({ type: "react", emoji: e })}>{e}</button>)}
         </div>
       )}
 
