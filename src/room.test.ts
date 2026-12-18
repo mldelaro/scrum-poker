@@ -261,10 +261,13 @@ reserve(rg, "ABCDE", 3000); assert.equal(rg.ABCDE.empty, undefined, "a rejoin cl
 
 // drop-in/drop-out: away keeps seat and vote; rejoin by cid restores it; the grace ends the seat; slow vs ok by lastSeen
 const T = 1_000_000;
-const dr = newRoom(T); join(dr, "a", "A", "cid-a-0000000000000"); join(dr, "b", "B", "cid-b-0000000000000"); join(dr, "c", "C");
+const dr = newRoom(T); join(dr, "a", "A", "cid-a-0000000000000", T); join(dr, "b", "B", "cid-b-0000000000000", T); join(dr, "c", "C", undefined, T);
+assert.equal(net(dr.players[0], T + SLOW_MS + 1), "slow", "a player who joined and never sends anything still turns slow");
 dr.phase = "voting"; vote(dr, "a", "5"); vote(dr, "b", "8");
 for (const id of ["a", "b", "c"]) seen(dr, id, T);
 assert.deepEqual(view(dr, "c", T + 1000).players.map((p) => p.net), ["ok", "ok", "ok"]);
+assert.equal(view(dr, "c", T + 1000).players[0].seenAgo, 1000, "seenAgo: server-relative age of the last sign of life, for the client-side 1s timer");
+assert.equal(SLOW_MS, 6000, "others grey after 6s");
 assert.equal(net(dr.players[0], T + SLOW_MS), "ok", "exactly SLOW_MS is still ok");
 assert.equal(net(dr.players[0], T + SLOW_MS + 1), "slow", "no sign of life past SLOW_MS: slow");
 seen(dr, "a", T + SLOW_MS + 1); assert.equal(net(dr.players[0], T + SLOW_MS + 2), "ok", "a heartbeat clears slow");

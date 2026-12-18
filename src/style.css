@@ -25,6 +25,9 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 
 .table { display:flex; flex-wrap:wrap; gap:22px 18px; justify-content:center; padding:24px 8px; min-height:190px; }
 .seat { width:92px; text-align:center; position:relative; animation: deal .45s cubic-bezier(.2,1.4,.4,1) both; }
+.seat { transition:transform .18s cubic-bezier(.34,1.56,.64,1); } /* hover/focus grow: transition only, the deal-in animation is never toggled */
+.seat:hover, .seat:focus-within { transform:scale(1.1); z-index:30; }
+.seat:hover .name, .seat:focus-within .name { margin-inline:-70px; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; background:#000b; } /* name tag widens past the seat so up to 24 chars show */
 .seat .name { font-size:1rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:6px; }
 /* Own seat: gold frame + glow, lifted, plus a text plate (not color alone). No animation property, so the deal-in keeps working. */
 .seat.own { top:-8px; padding:8px 4px 6px; background:#FFC62724; outline:3px solid var(--gold); box-shadow:0 0 0 3px #000, 0 0 22px 4px #FFC627aa, 6px 8px 0 #000; }
@@ -156,8 +159,9 @@ a.btn { display:inline-block; text-decoration:none; }
 input[aria-invalid="true"] { border-color:#ff6b6b; }
 .codein { text-transform:uppercase; letter-spacing:.2em; font-weight:900; max-width:9em; }
 .roles { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px; margin-top:8px; }
-/* Home: the whole box floats like a hand card (same idle keyframes; paused while hovered or focused, never restarted); each role card enlarges and tilts via transition on its own layer. */
-.float { animation:idle 3s ease-in-out infinite alternate; }
+/* Home: the whole box floats like a hand card (own subtle keyframes, 6s; paused while hovered or focused, never restarted); each role card enlarges and tilts via transition on its own layer. */
+.float { animation:float 6s ease-in-out infinite alternate; }
+@keyframes float { to { transform:rotate(.3deg) translateY(-2px); } }
 .float:hover, .float:focus-within { animation-play-state:paused; }
 .role-card { transition:transform .2s cubic-bezier(.34,1.56,.64,1); }
 .role-card:hover, .role-card:focus-within { transform:scale(1.03) rotate(1deg); }
@@ -207,21 +211,21 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 
 /* App header (shared layout): the title is the link home */
 .top { max-width:960px; margin:0 auto; padding:24px 16px 0; }
-.top h1 { margin:0; }
+.top h1 { margin:0; font-size:clamp(1.3rem,4vw,2.2rem); text-shadow:3px 3px 0 #000; white-space:nowrap; }
 .top h1 a { color:inherit; text-decoration:none; }
 .top h1 a:focus-visible { outline:3px solid var(--gold); outline-offset:4px; }
 .top + main { padding-top:8px; }
 .pitboss-title { font-size:clamp(1.6rem,5vw,2.4rem); margin:.2em 0; text-shadow:3px 3px 0 #000; } .pitboss-title span { color:var(--gold); }
 .update { display:flex; gap:12px; align-items:center; max-width:928px; margin:12px auto 0; }
 
-/* Page slide: the whole page (.shell: header and content) travels as one strip, never faded (opacity stays 1). Entering a room or the pit boss (fwd) moves everything RIGHT: the old page leaves to the right, the new one arrives from the left. Leaving (back) moves everything LEFT. The overshoot curve gives momentum and a settle. Reduced motion: instant. Browsers without View Transitions swap instantly. */
+/* Page slide: the whole page (.shell: header and content) travels as one strip, never faded (opacity stays 1). Entering a room or the pit boss (fwd) moves everything LEFT: the old page leaves to the left, the new one arrives from the right. Leaving (back) moves everything RIGHT. The overshoot curve gives momentum and a settle. Reduced motion: instant. Browsers without View Transitions swap instantly. */
 .shell { view-transition-name:page; }
 ::view-transition-old(root), ::view-transition-new(root) { animation:none; animation-name:none; mix-blend-mode:normal; }
 ::view-transition-old(page), ::view-transition-new(page) { animation-duration:.45s; animation-timing-function:cubic-bezier(.2,.9,.25,1.15); animation-fill-mode:both; mix-blend-mode:normal; }
-html[data-nav="fwd"]::view-transition-old(page) { animation-name:slide-out-right; }
-html[data-nav="fwd"]::view-transition-new(page) { animation-name:slide-in-left; }
-html[data-nav="back"]::view-transition-old(page) { animation-name:slide-out-left; }
-html[data-nav="back"]::view-transition-new(page) { animation-name:slide-in-right; }
+html[data-nav="fwd"]::view-transition-old(page) { animation-name:slide-out-left; }
+html[data-nav="fwd"]::view-transition-new(page) { animation-name:slide-in-right; }
+html[data-nav="back"]::view-transition-old(page) { animation-name:slide-out-right; }
+html[data-nav="back"]::view-transition-new(page) { animation-name:slide-in-left; }
 @keyframes slide-out-left { to { transform:translateX(-100vw); } }
 @keyframes slide-in-right { from { transform:translateX(100vw); } }
 @keyframes slide-out-right { to { transform:translateX(100vw); } }

@@ -33,10 +33,10 @@ export function cleanName(raw: string): string | null {
 }
 
 /** cid is the client's secret seat key (never sent to anyone): a socket that presents it inside the grace takes its seat back. */
-export function join(room: Room, id: string, name: string, cid?: string): boolean {
+export function join(room: Room, id: string, name: string, cid?: string, now = Date.now()): boolean {
   if (room.players.some((p) => p.id === id)) return true;
   if (room.players.length >= MAX_PLAYERS) return false;
-  room.players.push({ id, name, vote: null, hover: null, cid });
+  room.players.push({ id, name, vote: null, hover: null, cid, seen: now }); // seen from the start: a player who joins and goes silent must still turn slow
   room.dealer ??= id;
   return true;
 }
@@ -215,6 +215,7 @@ export function view(room: Room, you: string, now = Date.now()) {
       name: p.name,
       voted: !!p.vote,
       net: net(p, now),
+      seenAgo: Math.max(0, now - (p.seen ?? now)), // server-relative age of the last sign of life: clients keep counting from when the state arrived, so a silent player greys without any push
       coffee: p.vote === "coffee", // the one value shown face-up during voting
       voteSeq: p.voteSeq ?? 0,
       vote: room.phase === "revealed" ? p.vote : null,

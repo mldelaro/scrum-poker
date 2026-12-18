@@ -199,7 +199,7 @@ export default defineRoom({
         await me.send({ type: "closed", reason: "tables" });
         return me.close(1008, "full");
       }
-      if (!join(room, me.id, name, msg.cid)) {
+      if (!join(room, me.id, name, msg.cid, now)) {
         await me.send({ type: "error", code: "full" });
         return me.close(1008, "full");
       }

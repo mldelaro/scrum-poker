@@ -1,20 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { connect } from "void/ws";
 import { DECK, groupRows, MAX_ROUNDS, handCards, HIDDEN, inferno, REACTIONS, type Card } from "../../src/room";
 import { DisplayName, loadName } from "../../src/DisplayName";
 import { hooks, useGo, useOnline } from "../../src/nav";
 import { Overlay } from "../../src/Overlay";
+import { LINK_SLOW_MS, PING_MS, SLOW_MS, SLOW_RTT_MS } from "../../src/limits";
 
 type Net = "ok" | "slow" | "away";
 type Link = "ok" | "slow" | "reconnecting"; // own connection to the room
-type Player = { id: string; name: string; net: Net; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
+type Player = { id: string; name: string; net: Net; seenAgo: number; voted: boolean; coffee: boolean; voteSeq: number; vote: Card | null };
 type State = { you: string; dealer: string | null; phase: "waiting" | "voting" | "revealed"; revealed: boolean; round: number; history: { round: number; majority: Card[] }[]; spectators: { id: string; name: string | null }[]; players: Player[]; stats: { average: number | null; consensus: Card | null } | null };
 type Socket = ReturnType<typeof connect<"/room/:code">>;
 
 const label = (c: Card) => (c === "coffee" ? "☕" : c);
 const NOTES = { join: "joined", leave: "left", dealer: "is now the dealer" };
 const ERRORS = { full: "Room is full.", name: "Enter a name (1-24 characters).", rejoin: "", noroom: "No live room with that code.", rounds: `Round limit reached (${MAX_ROUNDS}). Start a new room.` };
-const PING_MS = 5000, SLOW_MS = 10_000, SLOW_RTT_MS = 1500; // keep in step with src/limits.ts
 const NET_LABEL = { slow: "Slow", away: "Away" } as const;
 const NET_SR = { slow: "slow connection", away: "away" } as const; // greyed seats also say it in text
 // Per-tab secret that lets this tab take its seat back after a drop; the server never shares it.
@@ -29,7 +29,10 @@ export default function Room() {
   const [code, setCode] = useState("");
   const [name, setName] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [state, setState] = useState<State | null>(null);
+  const [raw, setState] = useState<(State & { at: number }) | null>(null);
+  const [tick, setTick] = useState(0); // 1s clock: others' seats grey once the last sign of life (seenAgo + time since the state arrived) passes SLOW_MS, without waiting for a push
+  useEffect(() => { if (!raw) return; const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t); }, [!raw]);
+  const state = useMemo(() => raw && { ...raw, players: raw.players.map((p) => (p.net === "ok" && p.id !== raw.you && p.seenAgo + Date.now() - raw.at > SLOW_MS ? { ...p, net: "slow" as Net } : p)) }, [raw, tick]);
   const [cues, setCues] = useState<Record<string, { on: boolean; slot: number; seq: number }>>({}); // value-less: where the marker sits means nothing
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [error, setError] = useState("");
@@ -113,7 +116,7 @@ export default function Room() {
 
   useEffect(() => {
     if (!(spec || name) || !code) return;
-    // Own socket with exponential backoff (1s, 2s, 4s ... 15s, jittered) and a 5s heartbeat: drop-in/drop-out friendly, the server keeps the seat for a minute.
+    // Own socket with exponential backoff (1s, 2s, 4s ... 15s, jittered) and a 2s heartbeat: drop-in/drop-out friendly, the server keeps the seat for a minute.
     let s: Socket, tries = 0, timer: ReturnType<typeof setTimeout>, beat: ReturnType<typeof setInterval>, sent = 0, lastPong = 0, lag = false, dead = false;
     const enter = () => { const c = cur.current; s.send(spec ? { type: "watch", ...(c.anon || !c.name ? {} : { name: c.name }) } : { type: "join", name: c.name, cid: seatKey() }); };
     const open = () => {
@@ -128,11 +131,11 @@ export default function Room() {
       });
       s.on("open", () => {
         clearInterval(beat);
-        beat = setInterval(() => {
-          sent = Date.now();
-          s.send({ type: "ping", ...(lag ? { slow: true } : {}) });
-          setLink((l) => (l === "reconnecting" ? l : Date.now() - lastPong > SLOW_MS ? "slow" : "ok")); // slow = no server reply for 10s (the overlay)
-        }, PING_MS);
+        let n = 0;
+        beat = setInterval(() => { // 1s tick: the slow check runs every second, a ping goes out every PING_MS
+          if (n++ % (PING_MS / 1000) === 0) { sent = Date.now(); s.send({ type: "ping", ...(lag ? { slow: true } : {}) }); }
+          setLink((l) => (l === "reconnecting" ? l : Date.now() - lastPong > LINK_SLOW_MS ? "slow" : "ok")); // slow = no server reply for LINK_SLOW_MS (the overlay)
+        }, 1000);
       });
       s.on("message", (m) => { if (m.type === "pong") { lastPong = Date.now(); lag = lastPong - sent > SLOW_RTT_MS; setLink("ok"); } });
       wire(s);
@@ -142,7 +145,7 @@ export default function Room() {
       if (m.type === "state") {
         if (left.current) return; // leaving: the room stays as it was for the slide out
         const st = m as unknown as State;
-        setState(st);
+        setState({ ...st, at: Date.now() });
         if (st.revealed || st.round !== round.current) setCues({});
         const v = !!st.players.find((p) => p.id === st.you)?.voted;
         if (st.round !== round.current || (prevVoted.current && !v)) setMine(null); // new deal or "clear": the card goes home
@@ -329,7 +332,6 @@ export default function Room() {
         <button className="alt leave" onClick={leave}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M9 4H4v16h5M16 8l4 4-4 4M20 12H9" /></svg> Leave</button>
       </div>
       {error && <p role="alert" className="panel">{error}</p>}
-      {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
       {state && (
         <p className="strip" role="status" aria-live="polite">
           {spec ? <b>Round {state.round}</b> : (
@@ -347,6 +349,7 @@ export default function Room() {
             : `Revealed${state.stats?.average != null ? ` · avg ${state.stats.average}` : ""}${grouped?.consensus ? " · Consensus!" : ""}`}</span>
         </p>
       )}
+      {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
       {blaze.on && <div key={blaze.k} className="blaze" aria-hidden />}
 
       {grouped && state ? (
@@ -382,7 +385,7 @@ export default function Room() {
           const v = p.id === state.you ? own : null, coffee = v ? v === "coffee" : p.coffee; // own card known locally; others only via the server
           const state_ = p.net === "away" ? "is away, seat held" : p.net === "slow" ? "has a slow connection" : coffee ? "is on a coffee break" : p.voted || v ? "has voted" : peek ? "is looking at the cards" : "thinking";
           return (
-            <li key={p.id} className={`seat${p.net !== "ok" && p.id !== state.you ? " dim" : ""}${p.id === state.you ? " own" : ""}${p.id === state.you && drag?.over ? " drop" : drag && p.id === state.you ? " target" : ""}`} aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
+            <li key={p.id} tabIndex={0} className={`seat${p.net !== "ok" && p.id !== state.you ? " dim" : ""}${p.id === state.you ? " own" : ""}${p.id === state.you && drag?.over ? " drop" : drag && p.id === state.you ? " target" : ""}`} aria-label={`${p.name}${p.id === state.dealer ? ", dealer" : ", player"}${p.id === state.you ? ", you" : ""}: ${state_}`}>
               {peek && <div key={peek.seq} className="card back peek" style={{ "--s": peek.slot } as React.CSSProperties} aria-hidden />}
               {/* coffee is the one pick shown face-up before the reveal */}
               {coffee ? <div className={wig(p.id)}><div key={v ?? p.voteSeq} data-card={v ?? undefined} className="card" aria-hidden>☕</div></div>
