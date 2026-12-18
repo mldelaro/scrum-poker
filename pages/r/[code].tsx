@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { connect } from "void/ws";
 import { DECK, groupRows, MAX_ROUNDS, handCards, HIDDEN, inferno, REACTIONS, type Card } from "../../src/room";
 import { DisplayName, loadName } from "../../src/DisplayName";
-import { hooks, useGo, useOnline } from "../../src/nav";
+import { hooks, navAt, useGo, useOnline } from "../../src/nav";
 import { Overlay } from "../../src/Overlay";
 import { LINK_SLOW_MS, PING_MS, SLOW_RTT_MS } from "../../src/limits";
 
@@ -32,6 +32,9 @@ export default function Room() {
   const [name, setName] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [raw, setState] = useState<State | null>(null);
+  const [intro, setIntro] = useState(false); // ~1.2s after the first room state of this visit: everything new slides in from the right (staggered); later mounts slide with no delay
+  const D = (n: number) => (intro ? ({ "--d": n } as React.CSSProperties) : undefined);
+  const I = intro ? " in" : "";
   // Others grey only on server-confirmed state (away, or slow = 10s of silence). While our own link is slow or reconnecting that state may be stale, so nobody greys (our overlay covers it).
   const state = useMemo(() => raw && (ro || link === "slow" ? { ...raw, players: raw.players.map((p) => (p.id === raw.you ? p : { ...p, net: "ok" as Net })) } : raw), [raw, ro, link]);
   const [cues, setCues] = useState<Record<string, { on: boolean; slot: number; seq: number }>>({}); // value-less: where the marker sits means nothing
@@ -63,16 +66,18 @@ export default function Room() {
   const prevSt = useRef<State | null>(null);
   const turned = useRef<Record<string, number>>({}); // voteSeq of a card that just went from coffee (face-up) to a face-down pick: it turns
   const prevVoted = useRef(false);
+  const firstTable = useRef<boolean | null | 0>(null); // table (true) or rows (false) shown on the first state; 0 once that view was replaced
 
   // FLIP, one physical copy: a card is [data-card] (hand button, own seat, own value row) or [data-pid] (others' rows). A [data-card] element that mounted
   // somewhere new starts at the old spot (from the pick snapshot if fresh) and transitions to its place; [data-slot] hand slots slide when a gap opens or closes.
   // shortcut: a move interrupted mid-flight restarts from its in-flight position; a 110 row card shakes (animation beats inline transform) so it snaps.
   useLayoutEffect(() => {
-    const old = lastRound.current === state?.round ? rects.current : new Map<string, Box>(); // a new deal starts from the deck, not from old spots
+    const old = lastRound.current === (state?.round ?? 0) || !lastRound.current ? rects.current : new Map<string, Box>(); // a new deal starts from the deck, not from old spots
     lastRound.current = state?.round ?? 0;
     const next = new Map<string, Box>();
     document.querySelectorAll<HTMLElement>("[data-pid],[data-card],[data-slot]").forEach((el) => {
       const d = el.dataset, key = d.card ? "c" + d.card : d.slot ? "s" + d.slot : d.pid!;
+      if (el.closest(".in")?.getAnimations().length) return; // inside an entering block: its rect is mid-slide
       if (d.slot && el.getAnimations().some((a) => "animationName" in a)) return; // mid deal-in the rect is the stacked start pose: recording it would FLIP the slot out of the stack on the next render
       const r = el.getBoundingClientRect(), box = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, el };
       next.set(key, box);
@@ -86,7 +91,7 @@ export default function Room() {
       el.style.transformOrigin = "0 0";
       el.style.transform = `translate(${from.x - box.x}px, ${from.y - box.y}px)${sc}`;
       el.getBoundingClientRect();
-      el.style.transition = "transform .45s cubic-bezier(.34,1.2,.64,1)";
+      el.style.transition = "transform .5s cubic-bezier(.2,.9,.25,1.15)";
       el.style.transform = "";
       setTimeout(() => { el.style.transition = ""; el.style.transformOrigin = ""; }, 600);
     });
@@ -144,10 +149,20 @@ export default function Room() {
       wire(s);
     };
     const wire = (s: Socket) => {
-    s.on("message", (m) => {
+    // Entrance vs page slide: a state that arrives while the home<->room slide still runs (~450ms) waits for it, so the room never slides twice. Later messages queue behind it, in order.
+    let gate: Promise<void> | null = null;
+    const gated = <M extends { type: string }>(h: (m: M) => void) => (m: M) => {
+      if (!gate && m.type === "state" && !prevSt.current && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const wait = navAt.t + 520 - performance.now();
+        if (wait > 0) gate = new Promise((ok) => setTimeout(() => { gate = null; ok(); }, wait));
+      }
+      if (gate) gate.then(() => h(m)); else h(m);
+    };
+    s.on("message", gated((m) => {
       if (m.type === "state") {
         if (left.current) return; // leaving: the room stays as it was for the slide out
         const st = m as unknown as State;
+        if (!prevSt.current) { setIntro(true); setTimeout(() => setIntro(false), 1200); }
         st.players.forEach((p) => { if (p.voted && !p.coffee && prevSt.current?.players.find((x) => x.id === p.id)?.coffee) turned.current[p.id] = p.voteSeq; });
         prevSt.current = st;
         setState(st);
@@ -179,7 +194,7 @@ export default function Room() {
         if (m.code === "rejoin") enter();
         else { setError(ERRORS[m.code]); setTimeout(() => setError(""), 4000); }
       }
-    });
+    }));
     };
     open();
     return () => { dead = true; hooks.leaveHome = undefined; clearTimeout(timer); clearInterval(beat); s.close(); };
@@ -268,6 +283,8 @@ export default function Room() {
     return () => document.removeEventListener("pointerdown", out);
   }, [hist]);
 
+  useEffect(() => { if (firstTable.current !== null && firstTable.current !== !state?.revealed) firstTable.current = 0; });
+
   if (name === null) return null;
   if (!name && !spec) {
     return (
@@ -287,6 +304,9 @@ export default function Room() {
   const me = state?.players.find((p) => p.id === state.you);
   const own = spec ? null : state?.phase === "voting" ? mine : state?.phase === "revealed" ? me?.vote ?? null : null; // the local card that left the hand
   const inHand = handCards(own);
+  // The first view's table keeps its entrance class for as long as it stays mounted: dropping it would let .seat start its own slide-in under the settled table.
+  if (state && firstTable.current === null) firstTable.current = !state.revealed;
+  const TI = firstTable.current === !state?.revealed ? " in" : "";
   const picked = state?.revealed ? me?.vote ?? null : mine; // after reveal the server's value is the truth
   const grouped = state?.revealed ? groupRows(state.players.map((p) => ({ id: p.id, vote: p.vote }))) : null;
   const onBreak = state?.revealed ? state.players.filter((p) => p.vote === "coffee") : [];
@@ -322,7 +342,7 @@ export default function Room() {
           { k: "players" as const, icon: "♠", label: `${state.players.length} ${state.players.length === 1 ? "player" : "players"}, show list`, title: "Players", list: state.players.map((x) => ({ id: x.id, name: x.name as string | null, dealer: x.id === state.dealer, net: x.net })) },
           ...(state.spectators.length ? [{ k: "watchers" as const, icon: "👁", label: `${state.spectators.length} watching`, title: "Watching", list: state.spectators.map((x) => ({ id: x.id, name: x.name, dealer: false, net: "ok" as Net })) }] : []),
         ]).map((g) => (
-          <span key={g.k} className="eye" data-pop={g.k} onPointerEnter={(e) => e.pointerType === "mouse" && eyeOpen(g.k)} onPointerLeave={(e) => e.pointerType === "mouse" && eyeShut(g.k)}
+          <span key={g.k} className="eye in" style={D(0)} data-pop={g.k} onPointerEnter={(e) => e.pointerType === "mouse" && eyeOpen(g.k)} onPointerLeave={(e) => e.pointerType === "mouse" && eyeShut(g.k)}
             onKeyDown={(e) => { if (e.key === "Escape" && eye === g.k) { setEye(null); e.currentTarget.querySelector("button")?.focus(); } }}>
             <button className="pill" aria-expanded={eye === g.k} aria-controls={g.k} aria-label={g.label} onClick={() => (eye === g.k ? setEye(null) : eyeOpen(g.k))}>
               <span aria-hidden>{g.icon} {g.list.length}</span>
@@ -336,9 +356,9 @@ export default function Room() {
         ))}
         <button className="alt leave" onClick={leave}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M9 4H4v16h5M16 8l4 4-4 4M20 12H9" /></svg> Leave</button>
       </div>
-      {error && <p role="alert" className="panel">{error}</p>}
+      {error && <p role="alert" className="panel in">{error}</p>}
       {state && (
-        <p className="strip" role="status" aria-live="polite">
+        <p className="strip in" style={D(1)} role="status" aria-live="polite">
           {spec ? <b>Round {state.round}</b> : (
             <span className="eye" ref={histBox} onKeyDown={(e) => { if (e.key === "Escape" && hist) { setHist(false); histBox.current?.querySelector("button")?.focus(); } }}>
               <button className="pill round" aria-expanded={hist} aria-controls="history" onClick={() => setHist(!hist)}>Round {state.round} ▾</button>
@@ -354,11 +374,11 @@ export default function Room() {
             : `Revealed${state.stats?.average != null ? ` · avg ${state.stats.average}` : ""}${grouped?.consensus ? " · Consensus!" : ""}`}</span>
         </p>
       )}
-      {state && <p className={`role ${isDealer ? "is-dealer" : ""}`} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
+      {state && <p className={`role in ${isDealer ? "is-dealer" : ""}`} style={D(2)} role="status">{spec ? "👁 You are a Spectator" : isDealer ? "★ You are the Dealer" : "♠ You are a Player"}</p>}
       {blaze.on && <div key={blaze.k} className="blaze" aria-hidden />}
 
       {grouped && state ? (
-        <ul className="rows" aria-label="Revealed cards by value" style={{ listStyle: "none", margin: 0 }}>
+        <ul className={`rows${I}`} aria-label="Revealed cards by value" style={{ listStyle: "none", margin: 0, ...D(3) }}>
           {grouped.rows.map((r) => (
             <li key={r.card} data-row={r.card} className={`vrow${r.majority ? " major" : ""}${r.tied ? " tied" : ""}${r.outlier ? " outlier" : ""}${drag ? " target" : ""}`}
               aria-label={`${r.card}: ${r.ids.length} ${r.ids.length === 1 ? "player" : "players"}${r.tied ? ", tied" : r.majority ? ", majority" : ""}${r.outlier ? ", outlier" : ""}`}>
@@ -384,7 +404,7 @@ export default function Room() {
           {state.players.some((p) => !p.vote) && <li className="vrow none"><div className="rhead"><b>No card</b></div><div className="name">{state.players.filter((p) => !p.vote).map((p) => <span key={p.id} className="nm">{p.name}{bubble(p.id)}</span>)}</div></li>}
         </ul>
       ) : (
-      <ul className="table" aria-label="Players" style={{ listStyle: "none", margin: 0 }}>
+      <ul className={`table${TI}`} aria-label="Players" style={{ listStyle: "none", margin: 0, ...D(3) }}>
         {state?.players.map((p) => {
           const peek = p.id !== state.you && cues[p.id]?.on ? cues[p.id] : null;
           const v = p.id === state.you ? own : null, coffee = v ? v === "coffee" : p.coffee; // own card known locally; others only via the server
@@ -416,7 +436,7 @@ export default function Room() {
       )}
 
       {spec ? null : state && state.phase !== "waiting" ? (
-        <div key={state.round} className={`hand${settled === state.round ? " settled" : ""}`} role="group" aria-label="Your cards">
+        <div key={state.round} className={`hand${settled === state.round ? " settled" : ""}${I}`} style={D(4)} role="group" aria-label="Your cards">
           {BASE.map((c) => (
             <div key={c} data-slot={c} className={`hand-deal${c === "?" ? " q" : ""}${drag?.card === c || (c === "?" && drag && HIDDEN.includes(drag.card)) ? " up" : ""}`} style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>
               <div className="hand-idle" style={{ "--i": BASE.indexOf(c) } as React.CSSProperties}>{inHand.includes(c) ? cardBtn(c) : <div className="slot" aria-hidden>{label(c)}</div>}</div>
@@ -429,13 +449,13 @@ export default function Room() {
         </div>
       ) : state && (
         // Stacked deck; hover or focus fans it out to preview the faces (not selectable).
-        <div key={`${state.round}-${state.phase}`} className="deck" tabIndex={0} role="group" aria-label={`Deck of ${DECK.length} cards: ${DECK.map(label).join(", ")}. Not dealt yet.`}>
+        <div key={`${state.round}-${state.phase}`} className={`deck${I}`} style={D(4)} tabIndex={0} role="group" aria-label={`Deck of ${DECK.length} cards: ${DECK.map(label).join(", ")}. Not dealt yet.`}>
           {DECK.map((c, i) => <div key={c} className="dc" style={{ "--i": i } as React.CSSProperties} aria-hidden><div className="dc-face" style={{ "--i": i } as React.CSSProperties}><span>{label(c)}</span></div></div>)}
         </div>
       )}
 
       {isDealer && state && (
-        <div className="row" style={{ justifyContent: "center", marginBottom: 14 }}>
+        <div className="row in" style={{ justifyContent: "center", marginBottom: 14, ...D(5) }}>
           {state.phase === "voting" ? <button disabled={voted === 0 || ro} onClick={() => tx({ type: "reveal" })}>Reveal</button>
             : <button className="deal" disabled={ro || (state.round >= MAX_ROUNDS && state.phase === "revealed")} onClick={() => tx({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
           {state.phase === "revealed" && state.round >= MAX_ROUNDS && <b role="status">{ERRORS.rounds}</b>}
@@ -443,12 +463,12 @@ export default function Room() {
         </div>
       )}
       {state && !spec && (
-        <div className="row reacts" role="group" aria-label="Send a reaction" style={{ justifyContent: "center", marginBottom: 14 }}>
+        <div className="row reacts in" role="group" aria-label="Send a reaction" style={{ justifyContent: "center", marginBottom: 14, ...D(6) }}>
           {REACTIONS.map((e) => <button key={e} disabled={ro} className="alt react" aria-label={`React ${e}`} onClick={() => tx({ type: "react", emoji: e })}>{e}</button>)}
         </div>
       )}
 
-      <p className="status tip" role="status" aria-live="polite">{tip}</p>
+      <p className="status tip" role="status" aria-live="polite" data-pid="tip" {...(intro ? { "data-flip": "1" } : {})}>{tip}</p>
 
       <div className="toasts" aria-hidden>{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
       <div className="sr-only" style={{ position: "absolute", left: -9999 }} role="status">{toasts.at(-1)?.text}</div>

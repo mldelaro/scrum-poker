@@ -1,7 +1,7 @@
 /* ASU: maroon #8C1D40, gold #FFC627, black/white. Arial is the ASU web typeface. */
 :root { --maroon:#8C1D40; --dark:#5C0025; --gold:#FFC627; --ink:#191919; --paper:#fff; --felt:#3b0f20; }
 * { box-sizing: border-box; }
-body { margin:0; font-family: Arial, Helvetica, sans-serif; color:var(--paper); min-height:100vh;
+body { overflow-x:clip; margin:0; font-family: Arial, Helvetica, sans-serif; color:var(--paper); min-height:100vh;
   background: radial-gradient(circle at 50% 30%, var(--maroon), var(--felt) 75%) fixed; }
 /* CRT scanlines */
 body::after { content:""; position:fixed; inset:0; pointer-events:none; opacity:.18;
@@ -24,7 +24,8 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .tip { margin:12px 0; padding:10px 16px; text-align:center; font-size:1.1rem; background:#000a; border:3px solid var(--gold); box-shadow:4px 4px 0 #000; }
 
 .table { display:flex; flex-wrap:wrap; gap:22px 18px; justify-content:center; padding:24px 8px; min-height:190px; }
-.seat { width:92px; text-align:center; position:relative; animation: deal .45s cubic-bezier(.2,1.4,.4,1) backwards; }
+.seat { width:92px; text-align:center; position:relative; animation: slidein .5s cubic-bezier(.2,.9,.25,1.15) backwards; }
+.table.in .seat { animation:none; } /* the whole table slides in with the room */
 /* hover/focus grow: transition only. The deal-in uses fill-mode backwards: a finished `both`/`forwards` animation keeps overriding the transform, so the hover snapped instead of easing. */
 .seat { transition:transform .22s cubic-bezier(.34,1.56,.64,1), filter .3s; }
 .seat:hover, .seat:focus-within { transform:scale(1.1) rotate(1.5deg); z-index:30; }
@@ -39,9 +40,9 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .slot { width:70px; height:98px; margin:0 auto; border:3px dashed #fff8; display:grid; place-items:center; font-size:1.4rem; }
 .card { width:70px; height:98px; margin:0 auto; display:grid; place-items:center; font-weight:900; font-size:1.9rem;
   color:var(--ink); background:var(--paper); border:4px solid #000; box-shadow:4px 4px 0 #000; }
-.card.back { background: repeating-linear-gradient(45deg, var(--maroon) 0 6px, var(--dark) 6px 12px); color:var(--gold); border-color:var(--gold); animation: deal .35s ease-out both; }
+.card.back { background: repeating-linear-gradient(45deg, var(--maroon) 0 6px, var(--dark) 6px 12px); color:var(--gold); border-color:var(--gold); animation: deal .35s cubic-bezier(.2,.9,.25,1.15) both; }
 .card.flip { animation: flip .6s ease-out both; }
-.peek { position:absolute; top:-26px; left:calc(50% - 22px + (var(--s, 0) - 2) * 16px); width:44px; height:62px; margin:0; transform:rotate(-8deg); animation: wobble .6s ease-in-out infinite alternate; z-index:2; transition:left .15s; }
+.peek { position:absolute; top:-26px; left:calc(50% - 22px + (var(--s, 0) - 2) * 16px); width:44px; height:62px; margin:0; transform:rotate(-8deg); animation: wobble .6s ease-in-out infinite alternate; z-index:2; transition:left .15s cubic-bezier(.34,1.2,.64,1); }
 
 /* Revealed: one row per value. Majority = gold; outlier = dashed red edge AND a text tag; "?"/coffee stay neutral. */
 .rows { display:flex; flex-direction:column; gap:10px; padding:16px 0; }
@@ -82,7 +83,7 @@ button:disabled { opacity:.55; cursor:not-allowed; }
   background: repeating-linear-gradient(45deg, var(--maroon) 0 6px, var(--dark) 6px 12px); transform:translate(calc(var(--i) * -.6px), calc(var(--i) * -.8px));
   transition:transform .25s cubic-bezier(.34,1.56,.64,1), background-color .2s; }
 /* .dc plays the one-shot gather; .dc-face holds the stack/fan transform and only transitions. */
-.dc { animation: gather .6s cubic-bezier(.4,0,.2,1) backwards; animation-delay:calc(var(--i) * 40ms); }
+.dc { animation: gather .6s cubic-bezier(.2,.9,.25,1.15) backwards; animation-delay:calc(var(--i) * 40ms); }
 .dc-face span { opacity:0; transition:opacity .2s; }
 .deck:hover .dc-face, .deck:focus .dc-face { background:var(--paper); transform:translateX(calc((var(--i) - 4.5) * 34px)) rotate(calc((var(--i) - 4.5) * 4deg)); }
 .deck:hover .dc-face span, .deck:focus .dc-face span { opacity:1; }
@@ -91,8 +92,11 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 .score b { font-size:4rem; color:var(--gold); text-shadow:4px 4px 0 #000; display:block; }
 .banner { animation: pop .6s cubic-bezier(.2,1.6,.4,1) both; font-size:1.6rem; display:inline-block; background:var(--gold); color:var(--ink); border:3px solid #000; padding:4px 14px; font-weight:900; transform:rotate(-3deg); }
 .toasts { position:fixed; bottom:12px; left:12px; right:12px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; pointer-events:none; }
-.toast { background:var(--paper); color:var(--ink); border:3px solid #000; padding:6px 12px; font-weight:700; animation: deal .3s both; }
+.toast { background:var(--paper); color:var(--ink); border:3px solid #000; padding:6px 12px; font-weight:700; animation: slidein .5s cubic-bezier(.2,.9,.25,1.15) backwards; }
 
+/* Entrance: slides in from outside the view on the right with momentum (overshoots, settles). Fill-mode backwards only, so later transform transitions still run. --d staggers the first room load. */
+.in { animation: slidein .5s cubic-bezier(.2,.9,.25,1.15) backwards; animation-delay: calc(var(--d, 0) * 50ms); }
+@keyframes slidein { from { transform:translateX(100vw); } }
 @keyframes deal { from { opacity:0; transform:translateY(-40px) rotate(-15deg) scale(.7); } }
 @keyframes dealin { from { transform:translateX(calc((4 - var(--i)) * 88px)); } } /* start stacked at the hand centre (BASE has 9 cards, middle index 4, pitch 78+10), visible, no spin/scale */
 @keyframes gather { from { opacity:.2; transform:translate(calc((var(--i) - 4.5) * 70px), -60px) rotate(calc((var(--i) - 4.5) * 10deg)); } }
@@ -114,7 +118,7 @@ button:disabled { opacity:.55; cursor:not-allowed; }
 a.btn { display:inline-block; text-decoration:none; }
 
 /* Hidden 34/55/110 fan out above "?" on hover or focus-within (transition only, no animation toggled). */
-.hand-deal.q .fan { position:absolute; bottom:100%; right:0; display:flex; gap:8px; padding-bottom:16px; opacity:0; visibility:hidden; transform:translateY(12px) scale(.85); transform-origin:100% 100%; transition:transform .2s, opacity .2s, visibility 0s .2s; }
+.hand-deal.q .fan { position:absolute; bottom:100%; right:0; display:flex; gap:8px; padding-bottom:16px; opacity:0; visibility:hidden; transform:translateY(12px) scale(.85); transform-origin:100% 100%; transition:transform .25s cubic-bezier(.34,1.2,.64,1), opacity .2s, visibility 0s .2s; }
 .hand-deal.q:hover .fan, .hand-deal.q:focus-within .fan, .hand-deal.q .fan.open { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
 
 /* 110: layered flames (2 flickering layers + glow pulse + embers), card shake. Only transform/opacity animate. Reduced motion: the global rule stops animation, leaving the static glow. */
@@ -137,9 +141,9 @@ a.btn { display:inline-block; text-decoration:none; }
 /* Two or more 110s: the whole play area burns for ~2.5s, then fades. Without animation (reduced motion) it is a static tint until removed. */
 .blaze { position:fixed; inset:0; z-index:50; pointer-events:none; opacity:.45;
   background: radial-gradient(ellipse at 50% 110%, #ffd23f 0, #ff7b00 30%, #ff2d00aa 55%, transparent 80%), linear-gradient(to top, #ff2d00aa, transparent 70%);
-  animation: blaze 2.5s ease-out both; }
+  animation: blaze 2.5s cubic-bezier(.2,.9,.25,1.15) both; }
 
-@keyframes bubble { 0% { opacity:0; transform:scale(.3) translateY(10px); } 10% { opacity:1; transform:scale(1.1); } 15% { transform:none; } 85% { opacity:1; } 100% { opacity:0; } }
+@keyframes bubble { 0% { transform:translateX(100vw); animation-timing-function:cubic-bezier(.2,.9,.25,1.15); } 15% { transform:none; } 85% { opacity:1; } 100% { opacity:0; } }
 @keyframes wigA { 0%,100% { transform:none; } 20% { transform:rotate(-9deg); } 40% { transform:rotate(8deg); } 60% { transform:rotate(-6deg); } 80% { transform:rotate(4deg); } }
 @keyframes wigB { 0%,100% { transform:none; } 20% { transform:rotate(-9deg); } 40% { transform:rotate(8deg); } 60% { transform:rotate(-6deg); } 80% { transform:rotate(4deg); } }
 @keyframes flame { from { transform:scaleY(.85) skewX(-5deg); } to { transform:scaleY(1.15) skewX(5deg); } }
@@ -189,7 +193,7 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .fl i { position:absolute; inset:0; display:grid; place-items:center; font-style:normal; backface-visibility:hidden; border:4px solid #000; box-shadow:4px 4px 0 #000; }
 .ff { transform:rotateY(180deg); background:var(--paper); color:var(--ink); }
 .fl .bf { background: repeating-linear-gradient(45deg, var(--maroon) 0 6px, var(--dark) 6px 12px); color:var(--gold); border-color:var(--gold); }
-.mine .fl, .turn .fl { animation:turndown .35s ease-in-out backwards; }
+.mine .fl, .turn .fl { animation:turndown .35s cubic-bezier(.34,1.2,.64,1) backwards; }
 @keyframes turndown { from { transform:rotateY(180deg); } }
 .seat.own:hover .fh, .seat.own:focus-within .fh { transform:rotateY(180deg); }
 .pip { position:absolute; top:-9px; left:-9px; min-width:26px; padding:0 4px; font-size:.95rem; line-height:1.4; color:var(--ink); background:var(--gold); border:2px solid #000; box-shadow:2px 2px 0 #000; }
@@ -209,7 +213,7 @@ input:focus-visible, button:focus-visible, .btn:focus-visible { outline:3px soli
 .copied { padding:1px 8px; font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:#fff; background:#1f7a3a; border:2px solid #7be39a; }
 .pop .dtag { color:var(--gold); font-size:.8em; text-transform:uppercase; }
 .eye { position:relative; display:inline-block; }
-.pop { position:absolute; top:100%; left:0; min-width:180px; max-width:260px; margin-top:6px; padding:8px 12px; background:var(--felt); border:2px solid #fff6; box-shadow:0 6px 18px #000a; }
+.pop { animation: slidein .5s cubic-bezier(.2,.9,.25,1.15) backwards; position:absolute; top:100%; left:0; min-width:180px; max-width:260px; margin-top:6px; padding:8px 12px; background:var(--felt); border:2px solid #fff6; box-shadow:0 6px 18px #000a; }
 .pop::before { content:""; position:absolute; left:0; right:0; top:-8px; height:8px; } /* hover bridge across the gap */
 .pop ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
 .pop li { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .pop .anon { font-style:italic; opacity:.85; }

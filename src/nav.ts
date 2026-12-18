@@ -3,11 +3,13 @@ import { useRouter } from "@void/react";
 
 // Slide direction for the page transition: deeper (home -> pit boss -> room) slides left, shallower slides right. CSS reads html[data-nav].
 const depth = (path: string) => (path === "/" ? 0 : path.startsWith("/r/") ? 2 : 1);
+export const navAt = { t: -1e9 }; // when the last in-app navigation started: the room waits out the page slide before its entrance
 let at = typeof location === "undefined" ? 0 : depth(location.pathname);
 export const mark = (to: string) => {
   const d = depth(new URL(to, location.origin).pathname);
   document.documentElement.dataset.nav = d >= at ? "fwd" : "back";
   at = d;
+  navAt.t = performance.now();
 };
 if (typeof window !== "undefined") addEventListener("popstate", () => mark(location.pathname), true); // browser Back/Forward
 
