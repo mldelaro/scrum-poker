@@ -27,13 +27,30 @@ const last = (msgs: any[]) => msgs.filter((m) => m.type === "state").at(-1);
   assert.ok(msgs.some((m) => m.type === "hover" && m.on), "bots hover before they pick");
   s.send({ type: "reveal" }); await tick();
   const g = groupRows(last(msgs).players.map((p: any) => ({ id: p.id, vote: p.vote })));
-  assert.deepEqual(g.rows.map((r) => [r.card, r.ids.length, r.majority, r.outlier]), [["5", 2, true, false], ["8", 1, false, false], ["13", 1, false, true]], "split with an outlier");
+  assert.deepEqual(g.rows.map((r) => [r.card, r.ids.length, r.majority, r.outlier]), [["8", 3, true, false], ["21", 1, false, true]], "you + Ada + Ben match, Cy is the outlier");
   t.converge(); adv(10_000); await tick();
-  assert.deepEqual(groupRows(last(msgs).players.map((p: any) => ({ id: p.id, vote: p.vote }))).rows.map((r) => [r.card, r.ids.length]), [["5", 3], ["8", 1]], "Cy moved to the majority");
+  assert.deepEqual(groupRows(last(msgs).players.map((p: any) => ({ id: p.id, vote: p.vote }))).rows.map((r) => [r.card, r.ids.length]), [["8", 4]], "Cy moved to the majority");
   assert.ok(t.converged);
-  // user picked 13: Cy dodges to 21 so there is still a majority
-  const t2 = createTutorial("Zed", clk().c); const s2 = t2.connect(); s2.send({ type: "deal" }); s2.send({ type: "vote", card: "13" }); t2.play();
-  t2.stop();
+  // changing your pick before reveal: Ada and Ben re-vote to it (value-less), Cy stays 2+ steps away on the open side
+  const rows = (x: ReturnType<typeof createTutorial>) => Object.fromEntries(x.room.players.map((p) => [p.id, p.vote]));
+  for (const [mine, cy] of [["0", "55"], ["5", "55"], ["13", "55"], ["34", "13"], ["55", "21"], ["110", "55"], ["?", "55"]] as const) {
+    const { c, adv } = clk(), t3 = createTutorial("Zed", c), ms: any[] = []; const s3 = t3.connect(); s3.on("message", (m) => ms.push(m));
+    s3.send({ type: "deal" }); s3.send({ type: "vote", card: "21" }); t3.play(); adv(10_000);
+    const seq = t3.room.players[1].voteSeq;
+    s3.send({ type: "vote", card: mine }); adv(1000); await tick();
+    const v = rows(t3), num = mine !== "?" && mine !== "110";
+    assert.equal(v.ada, num ? mine : "5", "Ada follows " + mine); assert.equal(v.ben, v.ada);
+    if (num) assert.ok(t3.room.players[1].voteSeq > seq, "face-down card replays");
+    assert.equal(v.cy, cy, "Cy for " + mine); // Cy was 55 (you held 21): he moves only when your card comes within 1 step of his
+    assert.ok(last(ms).players.every((p: any) => p.vote === null), "still no values");
+  }
+  { // a pick made before the bots play is copied when they vote; Clear is disabled in the steps where it would break the script
+    const { c, adv } = clk(), t4 = createTutorial("Zed", c); const s4 = t4.connect();
+    s4.send({ type: "deal" }); t4.play(); adv(100); s4.send({ type: "vote", card: "3" }); adv(10_000);
+    assert.deepEqual([t4.room.players[1].vote, t4.room.players[2].vote, t4.room.players[3].vote], ["3", "3", "8"]);
+    assert.deepEqual(STEPS.filter((x) => x.noClear).map((x) => x.id), ["facedown", "change", "strip", "reveal"]);
+    assert.equal(STEPS.length, 13); assert.ok(!STEPS.some((x) => x.id === "tip"));
+  }
 }
 
 { // tour: gates, snapshot per step, Back restores, done/skip callbacks

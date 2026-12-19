@@ -41,7 +41,7 @@ const advance = (v: View): View => v.step === 1 ? { ...v, step: v.gone.length ? 
 const BASE = DECK.filter((c) => !HIDDEN.includes(c)); // the hand; 0/34/55/110 fan out from "?"
 
 // fake: the tutorial passes its own socket (same on/send/close as the room socket); the same UI then runs on a local fake room, offline.
-export default function RoomView({ fake }: { fake?: () => unknown }) {
+export default function RoomView({ fake, lockClear }: { fake?: () => unknown; lockClear?: boolean }) {
   const nav = useGo();
   const online = useOnline();
   const [link, setLink] = useState<Link>("ok");
@@ -562,7 +562,7 @@ export default function RoomView({ fake }: { fake?: () => unknown }) {
           {state.phase === "voting" ? <button disabled={voted === 0 || ro} onClick={() => tx({ type: "reveal" })}>Reveal</button>
             : <button className="deal" disabled={ro || (state.round >= MAX_ROUNDS && state.phase === "revealed")} onClick={() => tx({ type: "deal" })}>{state.phase === "waiting" ? "Deal" : "Deal next round"}</button>}
           {state.phase === "revealed" && state.round >= MAX_ROUNDS && <b role="status">{ERRORS.rounds}</b>}
-          {state.phase === "voting" && <button className="danger" disabled={ro} onClick={() => tx({ type: "clear" })}>Clear all picks</button>}
+          {state.phase === "voting" && <button className="danger" disabled={ro || lockClear} aria-disabled={lockClear || undefined} onClick={() => tx({ type: "clear" })}>Clear all picks</button>}
         </div>
       )}
       {state && !spec && (

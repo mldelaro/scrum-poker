@@ -1,48 +1,38 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { STEPS, type createTour } from "./tutorial";
 
 type Tour = ReturnType<typeof createTour>;
 type Box = { x: number; y: number; w: number; h: number };
-const PAD = 8, GAP = 14, EDGE = 12;
+const PAD = 8;
 
-/** Dimmed page with a hole around the step's target (four veil panels, so the target itself stays clickable), plus the tooltip. */
+/** Dimmed page with a hole around the step's target (four veil panels, so the target itself stays clickable), plus the tooltip, docked in one fixed spot (CSS). */
 export function TourOverlay({ tour }: { tour: Tour }) {
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => tour.onChange(bump), [tour]);
   const { step, i } = tour, ready = tour.ready, last = i === STEPS.length - 1;
   const [hole, setHole] = useState<Box | null>(null);
-  const [vp, setVp] = useState({ w: 0, h: 0 });
-  const [pos, setPos] = useState({ x: EDGE, y: EDGE });
   const tip = useRef<HTMLDivElement>(null);
 
   // Track the target every frame (the table animates, the page scrolls and resizes); state changes only when the box moved.
   useEffect(() => {
-    let raf = 0, scrolled = "";
+    let raf = 0, scrolled = false;
+    const t0 = performance.now();
     const tick = () => {
       const el = step.target ? document.querySelector(step.target) : null;
-      if (el && scrolled !== step.id) { scrolled = step.id; el.scrollIntoView({ block: "center", behavior: "auto" }); }
+      const tr = tip.current?.getBoundingClientRect();
+      document.body.style.paddingBottom = tr ? `${tr.height + 32}px` : ""; // room to scroll the target above the docked tooltip
+      if (el && !scrolled) { scrolled = true; el.scrollIntoView({ block: "center", behavior: "auto" }); }
       const r = el?.getBoundingClientRect();
+      // The tooltip never moves: if it would cover the target, scroll the page instead (first 1.5s of the step, while the table settles).
+      if (r && tr && performance.now() - t0 < 1500 && r.right > tr.left && r.left < tr.right && r.bottom > tr.top && r.top < tr.bottom && r.bottom > tr.top - 8) scrollBy(0, Math.min(r.bottom - tr.top + PAD + 8, Math.max(0, r.top - PAD - 8)));
       const b = r && r.width ? { x: Math.max(0, r.left - PAD), y: Math.max(0, r.top - PAD), w: Math.min(innerWidth, r.right + PAD) - Math.max(0, r.left - PAD), h: Math.min(innerHeight, r.bottom + PAD) - Math.max(0, r.top - PAD) } : null;
       setHole((o) => (o === b || (o && b && o.x === b.x && o.y === b.y && o.w === b.w && o.h === b.h) ? o : b));
-      setVp((o) => (o.w === innerWidth && o.h === innerHeight ? o : { w: innerWidth, h: innerHeight }));
       raf = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelAnimationFrame(raf); document.body.style.paddingBottom = ""; };
   }, [step]);
-
-  // Tooltip: below the hole when it fits, else above, else pinned to the bottom edge; always inside the viewport.
-  useLayoutEffect(() => {
-    const el = tip.current;
-    if (!el || !vp.w) return;
-    const w = el.offsetWidth, h = el.offsetHeight;
-    let x = (hole ? hole.x + hole.w / 2 : vp.w / 2) - w / 2, y = (vp.h - h) / 2;
-    if (hole) y = vp.h - (hole.y + hole.h) >= h + GAP + EDGE ? hole.y + hole.h + GAP : hole.y >= h + GAP + EDGE ? hole.y - h - GAP : vp.h - h - EDGE;
-    x = Math.min(Math.max(EDGE, x), Math.max(EDGE, vp.w - w - EDGE));
-    y = Math.min(Math.max(EDGE, y), Math.max(EDGE, vp.h - h - EDGE));
-    setPos((o) => (o.x === x && o.y === y ? o : { x, y }));
-  });
 
   useEffect(() => { tip.current?.focus({ preventScroll: true }); }, [step]);
 
@@ -69,13 +59,13 @@ export function TourOverlay({ tour }: { tour: Tour }) {
         veil({ left: hole.x + hole.w, top: hole.y, right: 0, height: hole.h }, "r"),
         <div key="ring" className="tour-ring" style={{ left: hole.x, top: hole.y, width: hole.w, height: hole.h }} />,
       ] : <div className={`tour-veil${step.target ? " thru" : ""}`} style={{ inset: 0 }} /> /* no target (or not on screen yet): whole page dimmed; a missing target never blocks clicks */}
-      <div ref={tip} className="tour-tip" role="dialog" aria-label="Tutorial" tabIndex={-1} style={{ left: pos.x, top: pos.y }}>
-        <div className="tour-count">Step {i + 1}/{STEPS.length}</div>
-        <div aria-live="polite" aria-atomic="true">
+      <div ref={tip} className="tour-tip" role="dialog" aria-label="Tutorial" tabIndex={-1}>
+        <div aria-live="polite" aria-atomic="true"><div key={step.id} className="tour-body">
+          <div className="tour-count">Step {i + 1}/{STEPS.length}</div>
           <h2>{step.title}</h2>
           <p>{step.text}</p>
           {!ready && step.todo && <p className="tour-todo">▶ {step.todo}</p>}
-        </div>
+        </div></div>
         <div className="tour-btns">
           <button className="alt" onClick={tour.back} disabled={i === 0}>Back</button>
           <button onClick={tour.next} disabled={!ready}>{last ? "Back to home" : "Next"}</button>

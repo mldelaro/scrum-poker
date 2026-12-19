@@ -6,9 +6,12 @@ export type Clock = { set(f: () => void, ms: number): unknown; clear(h: unknown)
 const realClock: Clock = { set: (f, ms) => setTimeout(f, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 
 export const ME = "you";
-// Seat order: you (dealer), then the bots. Ada and Ben agree, Cy is the outlier until the rows show how to converge.
+// Seat order: you (dealer), then the bots. Ada and Ben play whatever card you hold, Cy is the outlier until the rows show how to converge.
 export const BOTS = [{ id: "ada", name: "Ada" }, { id: "ben", name: "Ben" }, { id: "cy", name: "Cy" }] as const;
-const PICK: Record<string, Card> = { ada: "5", ben: "5", cy: "13" };
+const NUM = DECK.slice(0, 10); // 0..55: numeric cards the bots use (never 110, "?" or coffee)
+// Ada and Ben copy your card (5 if it is not a number). Cy stays 2 deck steps away, above you or, near the top edge, below.
+const copy = (mine: Card | null | undefined): Card => (mine && (NUM as readonly Card[]).includes(mine) ? mine : "5");
+const cyCard = (mine: Card): Card => { const i = NUM.indexOf(mine as never); return NUM[i + 2] ?? NUM[Math.max(0, i - 2)]; };
 const DECOY: Card[] = ["2", "8", "3"]; // cards a bot looks at before choosing (hover marker only, never a value)
 
 type Handler = (m?: any) => void;
@@ -33,6 +36,15 @@ export function createTutorial(name = "You", clock: Clock = realClock) {
   };
   const later = (ms: number, f: () => void) => { timers.push(clock.set(f, ms)); };
   const cancel = () => { timers.forEach((h) => clock.clear(h)); timers = []; };
+  // You changed your pick: bots that already played re-vote (face-down, value-less) so Ada and Ben match you and Cy stays 2+ steps off.
+  const follow = () => {
+    if (room.phase !== "voting") return;
+    const mine = copy(room.players.find((p) => p.id === ME)?.vote), get = (id: string) => room.players.find((p) => p.id === id)!;
+    ["ada", "ben"].forEach((id) => { if (get(id).vote && get(id).vote !== mine) vote(room, id, mine); });
+    const cy = get("cy"), at = (c: Card | null) => NUM.indexOf(c as never);
+    if (cy.vote && (at(cy.vote) < 0 || Math.abs(at(cy.vote) - at(mine)) < 2)) vote(room, "cy", cyCard(mine));
+    push();
+  };
   const botHover = (id: string, card: Card | null) => { const h = hover(room, id, card); if (h) emit(h); };
 
   const t = {
@@ -58,10 +70,11 @@ export function createTutorial(name = "You", clock: Clock = realClock) {
           const ends_ = ends.flatMap((id) => hover(room, id, null) ?? []);
           const ok = m.type === "clear" ? clear(room, ME) : m.type === "vote" ? vote(room, ME, m.card) : m.type === "reveal" ? reveal(room, ME) : m.type === "deal" ? deal(room, ME) : false;
           if (ok) { ends_.filter((h) => h.playerId !== ME).forEach(emit); push(); }
+          if (ok && m.type === "vote" && room.phase === "voting" && BOTS.some((b) => room.players.find((p) => p.id === b.id)?.vote)) later(500, follow);
         },
       };
     },
-    /** Bots look at a few cards, then pick, one after the other. Cy dodges the user's card so the first reveal always has a clear majority and an outlier. */
+    /** Bots look at a few cards, then pick, one after the other. Ada and Ben play your card and Cy stays 2+ steps away, so the reveal always has a majority and an outlier. */
     play() {
       BOTS.forEach((b, i) => {
         const at = 600 + i * 1500;
@@ -70,9 +83,9 @@ export function createTutorial(name = "You", clock: Clock = realClock) {
         later(at + 1000, () => botHover(b.id, DECOY[(i + 1) % 3]));
         later(at + 1700, () => {
           if (room.phase !== "voting") return;
-          const mine = room.players.find((p) => p.id === ME)?.vote;
+          const mine = copy(room.players.find((p) => p.id === ME)?.vote);
           botHover(b.id, null);
-          vote(room, b.id, b.id === "cy" && mine === "13" ? "21" : PICK[b.id]);
+          vote(room, b.id, b.id === "cy" ? cyCard(mine) : mine);
           push();
         });
       });
@@ -100,18 +113,17 @@ export function createTutorial(name = "You", clock: Clock = realClock) {
 }
 export type Tutorial = ReturnType<typeof createTutorial>;
 
-export type Step = { id: string; title: string; text: string; target?: string; todo?: string; ready?: (t: Tutorial) => boolean; enter?: "play" | "converge" };
+export type Step = { id: string; title: string; text: string; target?: string; todo?: string; ready?: (t: Tutorial) => boolean; enter?: "play" | "converge"; noClear?: boolean };
 const me = (t: Tutorial) => t.room.players.find((p) => p.id === ME)!;
 export const STEPS: Step[] = [
   { id: "welcome", title: "Welcome to the table", target: ".table", text: "Scrum poker is how a team estimates a story. Everyone picks a card in secret, and nobody sees a card until the dealer reveals them, so nobody is swayed by anyone else. This is a practice table with three bot players: Ada, Ben and Cy. Nothing leaves your browser." },
   { id: "roles", title: "Dealer or player", target: ".role", text: "This badge shows your role. The dealer runs the round (Deal, Reveal, Deal next round). Everyone votes, the dealer too. In a real room the first person in is the dealer and everyone who joins with the code is a player. Here you are both, so you can try every action." },
   { id: "deal", title: "Deal (dealer only)", target: "[data-tour=dealer]", todo: "Press Deal to continue.", ready: (t) => t.room.phase !== "waiting", text: "Only the dealer sees these buttons. Press Deal to start the round. Players just wait for it." },
   { id: "hand", title: "Your hand", target: ".hand", todo: "Pick a card to continue.", ready: (t) => !!me(t).vote, text: "These are your cards. Click one, or drag it onto your seat, to play it. Pick any card you like for this practice story." },
-  { id: "facedown", title: "Face-down cards", target: ".table", enter: "play", todo: "Wait for Ada, Ben and Cy to pick.", ready: (t) => t.room.players.every((p) => p.vote), text: "Your card now sits face-down on your seat. Hover your seat to peek at it: only you can. Everyone else only sees that you have played. Watch the others: a small card over a seat means that player is looking at the cards." },
-  { id: "change", title: "Change your mind", target: ".hand", text: "You can pick another card any time before the reveal. Your first card goes back to your hand. Try it, or just continue." },
-  { id: "strip", title: "Round status", target: ".strip", text: "This strip shows the round number and how many players have voted. When everyone has played it tells you the dealer can reveal." },
-  { id: "tip", title: "The instruction box", target: ".tip", text: "This box at the bottom always tells you what to do next, for your role and for this moment of the round." },
-  { id: "reveal", title: "Reveal (dealer only)", target: "[data-tour=dealer]", todo: "Press Reveal to continue.", ready: (t) => t.room.phase === "revealed", text: "When everyone has played, the dealer presses Reveal. All cards turn face-up at once." },
+  { id: "facedown", title: "Face-down cards", target: ".table", enter: "play", noClear: true, todo: "Wait for Ada, Ben and Cy to pick.", ready: (t) => t.room.players.every((p) => p.vote), text: "Your card now sits face-down on your seat. Hover your seat to peek at it: only you can. Everyone else only sees that you have played. Watch the others: a small card over a seat means that player is looking at the cards." },
+  { id: "change", noClear: true, title: "Change your mind", target: ".hand", text: "You can pick another card any time before the reveal. Your first card goes back to your hand. Try it: Ada and Ben will match your new card. Or just continue." },
+  { id: "strip", noClear: true, title: "Round status", target: ".strip", text: "This strip shows the round number and how many players have voted. When everyone has played it tells you the dealer can reveal." },
+  { id: "reveal", noClear: true, title: "Reveal (dealer only)", target: "[data-tour=dealer]", todo: "Press Reveal to continue.", ready: (t) => t.room.phase === "revealed", text: "When everyone has played, the dealer presses Reveal. All cards turn face-up at once." },
   { id: "results", title: "Reading the results", target: ".rows", enter: "converge", todo: "Wait a moment: Cy is about to move.", ready: (t) => t.converged, text: "Cards are grouped in a row per value. ★ Majority marks the biggest row. ⚠ Outlier marks a vote far from the rest, a good reason to talk. The average is shown below. Anyone can still move their card to another row: watch Cy join the majority, or drag your own card to a row." },
   { id: "react", title: "Reactions", target: ".reacts", text: "Tap an emoji to react. Everybody sees it pop above your card. Optional: try one." },
   { id: "next", title: "Next round (dealer only)", target: "[data-tour=dealer]", todo: "Press Deal next round to continue.", ready: (t) => t.room.round > 1, text: "When the team has agreed, the dealer presses Deal next round. The table clears and a new story begins." },
