@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { DisplayName, loadName } from "../src/DisplayName";
-import { useGo, useOnline } from "../src/nav";
+import { Link } from "@void/react";
+import { mark, useGo, useOnline } from "../src/nav";
 import { Overlay } from "../src/Overlay";
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -76,6 +77,11 @@ export default function Home() {
             <label className="check"><input type="checkbox" checked={anon} onChange={(e) => setAnon(e.target.checked)} /> Watch anonymously</label>
             <button type="submit" className="alt" disabled={!online}>Join as spectator</button>
           </form>
+          <div className="role-card wide" role="group" aria-labelledby="r-how">
+            <h2 id="r-how">? How to play</h2>
+            <p>A practice round with bot players. Learn the dealer and player basics. No room needed.</p>
+            <Link href="/tutorial" className="btn alt" onNavigate={() => mark("/tutorial")}>Start the tutorial</Link>
+          </div>
         </div>
       </div></div>
     </main>
