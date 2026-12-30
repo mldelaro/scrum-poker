@@ -3,7 +3,7 @@
 // Never touched: non-GET, other origins, WebSockets (room and /pitboss), and every other request (APIs, pit boss data): they go straight to the network.
 const CACHE = "sp-__VERSION__";
 const PAGES = ["/", "/tutorial"]; // pages that work offline (the tutorial needs no server)
-const SHELL = [...PAGES, "/favicon.svg", ...__ASSETS__];
+const SHELL = [...PAGES, "/favicon.svg", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", ...__ASSETS__];
 const DATA = "/__data"; // synthetic key prefix: the client-navigation JSON of a page shares its URL with the HTML
 const HDR = { "X-VoidPages": "true", Accept: "application/json" };
 

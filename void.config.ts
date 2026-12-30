@@ -9,6 +9,10 @@ export default defineConfig({
   "head": {
     "htmlAttrs": { "lang": "en" },
     "meta": [{ "name": "theme-color", "content": "#8C1D40" }],
-    "link": [{ "rel": "icon", "type": "image/svg+xml", "href": "/favicon.svg" }]
+    "link": [
+      { "rel": "icon", "type": "image/svg+xml", "href": "/favicon.svg" },
+      { "rel": "manifest", "href": "/manifest.webmanifest" },
+      { "rel": "apple-touch-icon", "href": "/icon-192.png" }
+    ]
   }
 });
